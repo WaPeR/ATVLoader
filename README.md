@@ -4,6 +4,9 @@ Sideload to your AppleTV Device Locally with a Windows PC! NO MAC NO XCODE
 ## Requirements
 - Windows 10/11
 - Python 3.10+ (https://python.org — **check "Add to PATH"** during install)
+- **zsign.exe** — the signing binary. Download `zsign-windows-x64.zip` from
+  [zhlynn/zsign releases](https://github.com/zhlynn/zsign/releases) and put
+  `zsign.exe` next to `ATVLoader.exe` (or in a `bin` folder beside it).
 - **Microsoft C++ Build Tools** — required for compiling some Python dependencies
   - Download from https://visualstudio.microsoft.com/visual-cpp-build-tools/
   - During install, select **"Desktop development with C++"**
