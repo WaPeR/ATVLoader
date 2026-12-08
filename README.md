@@ -51,6 +51,23 @@ The tunnel auto-retries up to 3 times, but if it still fails:
 4. Then try Start Tunnel again
 5. If it persists, restart both your PC and Apple TV, and make sure they're on the same network
 
+### Outdated pairing record / "Device is not connected"
+Newer pymobiledevice3 versions store an `altIRK` in the remote pairing record. If the
+record was created by an older version, the tunnel fails with:
+
+`RemotePairing record ... predates altIRK recording` followed by `Device is not connected`.
+
+ATVLoader detects this during the tunnel step and repairs it automatically: it removes
+only the outdated records (those missing `peer_alt_irk`, valid pairings are kept), asks
+you to pair again (enter the PIN shown on the TV) and retries the tunnel.
+
+If it still fails, clear it manually and pair again:
+
+```bat
+python -m pymobiledevice3 remote pair
+python -m pymobiledevice3 bonjour remotepairing-manual-pairing
+```
+
 ### Tunnel times out / fails
 - You **must** run as Administrator
 - Ensure your firewall isn't blocking Python or pymobiledevice3
@@ -65,6 +82,10 @@ The tunnel auto-retries up to 3 times, but if it still fails:
 - Make sure you enter the PIN promptly when it appears on the TV
 - If pairing keeps failing, unpair from Apple TV settings and try again
 
+### Logs
+If something fails, check the log file for details:
+`%USERPROFILE%\ATVLoader\logs\atvloader.log`
+
 ## Notes
 
 - **Pair every session** — the Apple TV connection is not persistent. Each time you open ATVLoader: Scan → Pair → Tunnel → Install. Re-pairing just overwrites the old one, it won't cause issues.
@@ -76,3 +97,10 @@ The tunnel auto-retries up to 3 times, but if it still fails:
 
 - Signing: [zsign](https://github.com/zhlynn/zsign) (MIT License)
 - Device communication: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (GPL 3.0)
+
+## License
+
+ATVLoader is distributed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
+This project links against GPL-3.0 code (pymobiledevice3), so derivative distributions must keep the same license.
+
+This repository is a fork of [schultzyyy271/ATVLoader](https://github.com/schultzyyy271/ATVLoader).

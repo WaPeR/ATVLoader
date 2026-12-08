@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""ATVLoader v1.1 — sideload apps to Apple TV from Windows"""
+"""ATVLoader — sideload apps to Apple TV from Windows."""
 
 import asyncio
 import builtins
+import importlib.util
+import ipaddress
 import logging
 import os
 import platform
+import plistlib
+import queue
 import re
 import shutil
 import subprocess
@@ -14,13 +18,39 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
 
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+__version__ = "1.1"
+
+
+def _setup_logging():
+    """Log to the console and to a rotating file for post-mortem debugging."""
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+
+    console = logging.StreamHandler()
+    console.setFormatter(fmt)
+    root.addHandler(console)
+
+    try:
+        log_dir = Path.home() / "ATVLoader" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_dir / "atvloader.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(fmt)
+        root.addHandler(file_handler)
+    except Exception:
+        pass
+
+
+_setup_logging()
 log = logging.getLogger("ATVLoader")
 
 # -- admin check --
@@ -49,6 +79,125 @@ def _ensure_bg_loop():
 def run_async(coro, timeout=300):
     _ensure_bg_loop()
     return asyncio.run_coroutine_threadsafe(coro, _bg_loop).result(timeout=timeout)
+
+
+def _terminate_process(proc, timeout=5):
+    """Terminate a subprocess and make sure it is really gone."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=timeout)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _iter_process_output(proc, timeout):
+    """Yield stdout lines from `proc` with a hard timeout.
+
+    Plain ``readline()`` blocks forever if the child goes silent, so a
+    background thread drains the pipe into a queue and the caller waits with
+    deadlines. Raises TimeoutError after `timeout` seconds without EOF and
+    terminates the process.
+    """
+    lines = queue.Queue(maxsize=2000)
+
+    def reader():
+        try:
+            for line in proc.stdout:
+                try:
+                    lines.put(line, timeout=1.0)
+                except queue.Full:
+                    pass
+        finally:
+            try:
+                lines.put(None, timeout=1.0)
+            except queue.Full:
+                pass
+
+    threading.Thread(target=reader, daemon=True).start()
+
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _terminate_process(proc)
+            raise TimeoutError(f"no output for {timeout:.0f}s")
+        try:
+            line = lines.get(timeout=min(remaining, 1.0))
+        except queue.Empty:
+            if proc.poll() is not None:
+                try:
+                    line = lines.get_nowait()
+                except queue.Empty:
+                    return
+            else:
+                continue
+        if line is None:
+            return
+        yield line
+
+
+def _is_host_address(token):
+    try:
+        ipaddress.ip_address(token)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_port(token):
+    try:
+        port = int(token)
+    except (TypeError, ValueError):
+        return False
+    return 0 < port < 65536
+
+
+# Returned by start_tunnel when the stored pairing record is too old to work
+# over Bonjour (created before pymobiledevice3 started recording altIRK).
+STALE_PAIRING = "stale-pairing-record"
+
+
+def _pairing_records_dir():
+    """Folder where pymobiledevice3 keeps its remote pairing records."""
+    return Path.home() / ".pymobiledevice3"
+
+
+def clear_stale_pair_records(identifier=None):
+    """Delete remote pairing records that predate altIRK support.
+
+    Those records cannot be matched over Bonjour, so `start-tunnel` fails with
+    "Device is not connected". Only records missing the ``peer_alt_irk`` key are
+    removed, so valid pairings (ours or other devices') are preserved.
+    """
+    base = _pairing_records_dir()
+    if not base.is_dir():
+        return 0
+    pattern = f"remote_{identifier}.plist" if identifier else "remote_*.plist"
+    removed = 0
+    for record in base.glob(pattern):
+        try:
+            data = plistlib.loads(record.read_bytes())
+        except Exception as e:
+            log.warning(f"Could not read pairing record {record.name}: {e}")
+            continue
+        if data.get("peer_alt_irk"):
+            continue
+        try:
+            record.unlink()
+            removed += 1
+            log.info(f"Removed outdated pairing record: {record.name}")
+        except Exception as e:
+            log.warning(f"Could not remove pairing record {record.name}: {e}")
+    return removed
+
 
 # -- data models --
 @dataclass
@@ -130,7 +279,6 @@ def discover_apple_tvs(timeout=8.0, progress_callback=None):
     if progress_callback: progress_callback("Scanning network for Apple TVs...")
     try:
         from zeroconf import Zeroconf, ServiceBrowser
-        import socket
         found = []
         class L:
             def add_service(self, zc, stype, name):
@@ -179,7 +327,8 @@ async def _pair_device(ip, port, identifier, pin_callback=None, progress_callbac
                 identifier = d.identifier or identifier
                 if progress_callback: progress_callback(f"Fresh port: {ip}:{port}")
                 break
-    except: pass
+    except Exception as e:
+        log.debug(f"Fresh port lookup failed: {e}")
 
     # intercept pymobiledevice3's input() call so we can show a GUI dialog
     original_input = builtins.input
@@ -214,6 +363,9 @@ async def _pair_device(ip, port, identifier, pin_callback=None, progress_callbac
 
 def pair_device(device, pin_callback=None, progress_callback=None):
     try:
+        removed = clear_stale_pair_records()
+        if removed and progress_callback:
+            progress_callback(f"Removed {removed} outdated pairing record(s)")
         return run_async(_pair_device(device.address, device.port, device.identifier,
                                       pin_callback=pin_callback, progress_callback=progress_callback), timeout=120)
     except Exception as e:
@@ -221,26 +373,35 @@ def pair_device(device, pin_callback=None, progress_callback=None):
 
 # -- tunnel (pymobiledevice3 cli) --
 def _kill_stale_tunnels():
-    """Kill any leftover pymobiledevice3 tunnel processes."""
+    """Kill leftover pymobiledevice3 tunnel processes from earlier runs."""
     try:
         if platform.system() == "Windows":
-            # find and kill any pymobiledevice3 processes holding tunnels
+            ps = (
+                "Get-CimInstance Win32_Process "
+                "-Filter \"Name='python.exe' or Name='pythonw.exe' or Name='pymobiledevice3.exe'\" | "
+                "Where-Object { $_.CommandLine -match 'pymobiledevice3' -and "
+                "$_.CommandLine -match 'start-tunnel' } | "
+                "Select-Object -ExpandProperty ProcessId"
+            )
             result = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq python.exe", "/FO", "CSV"],
-                capture_output=True, text=True, timeout=10,
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                capture_output=True, text=True, timeout=15,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
-            # also try killing via wmic for pymobiledevice3 specifically
-            subprocess.run(
-                ["taskkill", "/F", "/FI", "WINDOWTITLE eq pymobiledevice3*"],
-                capture_output=True, text=True, timeout=10,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
+            pids = [p.strip() for p in result.stdout.splitlines() if p.strip().isdigit()]
+            for pid in pids:
+                subprocess.run(
+                    ["taskkill", "/F", "/PID", pid],
+                    capture_output=True, text=True, timeout=10,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            if pids:
+                log.info(f"Killed {len(pids)} stale tunnel process(es)")
         else:
             subprocess.run(["pkill", "-f", "pymobiledevice3.*start-tunnel"],
                            capture_output=True, timeout=10)
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning(f"Could not clean up stale tunnels: {e}")
 
 def _start_tunnel_once(udid=None, progress_callback=None):
     """Single tunnel attempt. Returns (ok, msg, process, address, port)."""
@@ -254,82 +415,86 @@ def _start_tunnel_once(udid=None, progress_callback=None):
     if progress_callback:
         progress_callback("Starting tunnel...")
 
+    proc = None
     try:
         # force utf-8 to avoid encoding crashes on windows
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
 
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env=env,
-        )
+        kwargs = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "env": env,
+        }
+        if platform.system() == "Windows":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        proc = subprocess.Popen(cmd, **kwargs)
 
         rsd_address = None
         rsd_port = None
-        start_time = time.time()
+        tail = []
 
-        while time.time() - start_time < 60:
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.1)
-                continue
+        try:
+            for line in _iter_process_output(proc, timeout=60):
+                # strip ansi color codes
+                clean = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
+                if not clean:
+                    continue
 
-            # strip ansi color codes
-            clean = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
-            if not clean:
-                continue
-
-            log.info(f"[tunnel] {clean}")
-            if progress_callback:
-                progress_callback(f"[tunnel] {clean}")
-
-            # parse address/port from output
-            if "RSD Address:" in clean:
-                rsd_address = clean.split("RSD Address:")[1].strip()
-            elif "RSD Port:" in clean:
-                try:
-                    rsd_port = int(clean.split("RSD Port:")[1].strip())
-                except ValueError:
-                    pass
-            elif "QUIC protocol error" in clean or "quic" in clean.lower():
+                tail.append(clean)
+                del tail[:-8]
+                log.info(f"[tunnel] {clean}")
                 if progress_callback:
-                    progress_callback("QUIC protocol error — will retry...")
-                try: proc.terminate()
-                except: pass
-                return False, "QUIC protocol error", None, None, None
-            elif "ERROR" in clean or "error" in clean.lower() or "Traceback" in clean:
-                continue
-            elif "tunnel created" in clean.lower():
-                # address comes on the next line
-                continue
-            else:
-                # script mode: "ADDRESS PORT"
-                parts = clean.split()
-                if len(parts) == 2:
+                    progress_callback(f"[tunnel] {clean}")
+
+                # parse address/port from output
+                if "RSD Address:" in clean:
+                    rsd_address = clean.split("RSD Address:")[1].strip()
+                elif "RSD Port:" in clean:
                     try:
-                        rsd_port = int(parts[1])
-                        rsd_address = parts[0]
+                        rsd_port = int(clean.split("RSD Port:")[1].strip())
                     except ValueError:
                         pass
+                elif "predates altirk" in clean.lower():
+                    if progress_callback:
+                        progress_callback("Outdated pairing record (no altIRK) detected")
+                    _terminate_process(proc)
+                    return False, STALE_PAIRING, None, None, None
+                elif "quic" in clean.lower() and "error" in clean.lower():
+                    if progress_callback:
+                        progress_callback("QUIC protocol error — will retry...")
+                    _terminate_process(proc)
+                    return False, "QUIC protocol error", None, None, None
+                elif "tunnel created" in clean.lower():
+                    # script-mode address comes on the next line
+                    continue
+                else:
+                    # script mode: "ADDRESS PORT"
+                    parts = clean.split()
+                    if len(parts) == 2 and _is_host_address(parts[0]) and _is_port(parts[1]):
+                        rsd_address, rsd_port = parts[0], int(parts[1])
 
-            if rsd_address and rsd_port:
-                if progress_callback:
-                    progress_callback(f"Tunnel ready: [{rsd_address}]:{rsd_port}")
-                return True, f"Tunnel active", proc, rsd_address, rsd_port
+                if rsd_address and rsd_port:
+                    if progress_callback:
+                        progress_callback(f"Tunnel ready: [{rsd_address}]:{rsd_port}")
+                    return True, "Tunnel active", proc, rsd_address, rsd_port
+        except TimeoutError:
+            return False, ("Tunnel timed out (60s) — make sure you run as admin "
+                           "and the Apple TV is paired"), None, None, None
 
-        if proc.poll() is not None:
-            remaining = proc.stdout.read()
-            return False, f"Tunnel exited: {remaining[:200]}", None, None, None
-        else:
-            proc.terminate()
-            return False, "Tunnel timed out (60s) — make sure you run as admin and Apple TV is paired", None, None, None
+        code = proc.poll()
+        detail = f": {' | '.join(tail[-3:])}" if tail else ""
+        if code is not None:
+            return False, f"Tunnel exited (code {code}){detail}", None, None, None
+        _terminate_process(proc)
+        return False, "Tunnel closed unexpectedly", None, None, None
 
     except Exception as e:
+        _terminate_process(proc)
+        log.error(f"Tunnel error: {e}", exc_info=True)
         return False, f"Tunnel error: {e}", None, None, None
 
 def start_tunnel(udid=None, max_retries=3, progress_callback=None):
@@ -354,8 +519,8 @@ def start_tunnel(udid=None, max_retries=3, progress_callback=None):
         if progress_callback:
             progress_callback(f"Attempt {attempt} failed: {msg}")
 
-        # don't retry on non-transient errors
-        if "not found" in msg.lower() or "not installed" in msg.lower():
+        # don't retry on errors that a retry cannot fix
+        if msg == STALE_PAIRING or "not found" in msg.lower() or "not installed" in msg.lower():
             return ok, msg, proc, addr, port
 
     return False, f"Tunnel failed after {max_retries} attempts. Re-pair your Apple TV and try again.", None, None, None
@@ -371,48 +536,52 @@ def install_ipa(ipa_path, rsd_address, rsd_port, progress_callback=None):
     if progress_callback:
         progress_callback("Installing IPA to Apple TV...")
 
+    proc = None
+    last_error = ""
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        kwargs = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "env": env,
+        }
+        if platform.system() == "Windows":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        proc = subprocess.Popen(cmd, **kwargs)
 
-        # read output for progress
-        while True:
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.1)
-                continue
+        try:
+            for line in _iter_process_output(proc, timeout=600):
+                line = line.strip()
+                if not line:
+                    continue
 
-            line = line.strip()
-            if not line:
-                continue
+                log.info(f"[install] {line}")
+                low = line.lower()
 
-            log.info(f"[install] {line}")
+                if ("installation succeed" in low or "installation completed" in low
+                        or "install complete" in low):
+                    if progress_callback:
+                        progress_callback("Installation complete!")
+                    return True, "App installed!"
+                if "error" in low or "failed" in low:
+                    last_error = line
+                    if progress_callback:
+                        progress_callback(f"Error: {line}")
+        except TimeoutError:
+            return False, "Install timed out (10 min) — check the Apple TV and try again"
 
-            # progress
-            if "Complete" in line:
-                if progress_callback:
-                    progress_callback(line.split("INFO")[-1].strip() if "INFO" in line else line)
-            elif "Installation succeed" in line:
-                if progress_callback:
-                    progress_callback("Installation complete!")
-                return True, "App installed!"
-            elif "ERROR" in line:
-                if progress_callback:
-                    progress_callback(f"Error: {line}")
-
-        if proc.returncode == 0:
+        code = proc.wait(timeout=10)
+        if code == 0:
             return True, "App installed!"
-        else:
-            remaining = proc.stdout.read()
-            return False, f"Install failed (exit {proc.returncode}): {remaining}"
+        detail = f": {last_error}" if last_error else ""
+        return False, f"Install failed (exit {code}){detail}"
 
     except Exception as e:
+        _terminate_process(proc)
         log.error(f"Install failed: {e}", exc_info=True)
         return False, f"Install failed: {e}"
 
@@ -538,7 +707,7 @@ class ATVLoaderApp(ctk.CTk):
         ctk.CTkLabel(hdr, text="ATVLoader", font=("Segoe UI", 28, "bold"), text_color=C["text"]).pack(side="left")
         ctk.CTkLabel(hdr, text="  Windows → Apple TV  •  No Xcode  •  No BS",
                      font=("Segoe UI", 12), text_color=C["dim"]).pack(side="left", padx=(8,0), pady=(8,0))
-        ctk.CTkLabel(hdr, text="v1.1", font=("JetBrains Mono", 11), text_color=C["muted"]).pack(side="right")
+        ctk.CTkLabel(hdr, text=f"v{__version__}", font=("JetBrains Mono", 11), text_color=C["muted"]).pack(side="right")
 
         self.scroll = ctk.CTkScrollableFrame(self, fg_color="transparent",
                                              scrollbar_button_color=C["border"], scrollbar_button_hover_color=C["dim"])
@@ -559,7 +728,6 @@ class ATVLoaderApp(ctk.CTk):
         self.step1.set_status(f"{mb:.1f} MB"); self.step1.mark_ok()
         self.logp.append(f"IPA: {Path(p).name} ({mb:.1f} MB)")
         try:
-            import plistlib
             with zipfile.ZipFile(p) as zf:
                 for n in zf.namelist():
                     if n.endswith("Info.plist") and n.count("/")==2:
@@ -569,7 +737,8 @@ class ATVLoaderApp(ctk.CTk):
                         self.step1.set_status(f"{bn} ({bid})", C["text"])
                         self.logp.append(f"  Bundle: {bid}")
                         break
-        except: pass
+        except Exception as e:
+            log.debug(f"Could not read IPA metadata: {e}")
 
     # step 2 — signing
     def _s2(self):
@@ -641,10 +810,14 @@ class ATVLoaderApp(ctk.CTk):
         s = self.app_state
         if not s.zsign_path: self.logp.append("zsign not found — place zsign.exe in app folder", "warning")
         else: self.logp.append(f"zsign: {s.zsign_path}")
-        try: import pymobiledevice3; self.logp.append("pymobiledevice3 OK")
-        except: self.logp.append("pymobiledevice3 missing — run SETUP_DEPS.bat", "error")
-        try: from zeroconf import Zeroconf; self.logp.append("zeroconf OK")
-        except: self.logp.append("zeroconf missing", "warning")
+        if importlib.util.find_spec("pymobiledevice3"):
+            self.logp.append("pymobiledevice3 OK")
+        else:
+            self.logp.append("pymobiledevice3 missing — run SETUP_DEPS.bat", "error")
+        if importlib.util.find_spec("zeroconf"):
+            self.logp.append("zeroconf OK")
+        else:
+            self.logp.append("zeroconf missing", "warning")
         self.logp.append(f"Platform: {platform.system()}")
         if is_admin():
             self.logp.append("Running as Administrator ✓", "success")
@@ -655,6 +828,20 @@ class ATVLoaderApp(ctk.CTk):
 
     def _t(self, fn, *a): threading.Thread(target=fn, args=a, daemon=True).start()
     def _l(self, m, lv="info"): self.after(0, lambda: self.logp.append(m, lv))
+
+    def _ask_pin(self):
+        """Show the PIN dialog on the UI thread and block the worker until answered."""
+        pin_result = [None]
+        pin_event = threading.Event()
+
+        def show():
+            dialog = PinDialog(self)
+            pin_result[0] = dialog.get_pin()
+            pin_event.set()
+
+        self.after(0, show)
+        pin_event.wait(120)
+        return pin_result[0]
 
     def _toggle_pw(self):
         self._pw_visible = not self._pw_visible
@@ -726,16 +913,9 @@ class ATVLoaderApp(ctk.CTk):
         if not dev: return messagebox.showwarning("No device", "Scan for devices first")
         self.pair_b.configure(state="disabled", text="Pairing...")
 
-        pin_result = [None]; pin_event = threading.Event()
-        def ask_pin():
-            def show():
-                d = PinDialog(self); pin_result[0] = d.get_pin(); pin_event.set()
-            self.after(0, show); pin_event.wait(120)
-            return pin_result[0]
-
         def do():
             self._l(f"Pairing with {dev.name}...")
-            ok, msg = pair_device(dev, pin_callback=ask_pin, progress_callback=self._l)
+            ok, msg = pair_device(dev, pin_callback=self._ask_pin, progress_callback=self._l)
             if ok:
                 self._l(msg, "success"); dev.paired = True
                 self.after(0, lambda: self.pair_b.configure(state="normal", text="Paired ✓", fg_color=C["ok"]))
@@ -758,6 +938,27 @@ class ATVLoaderApp(ctk.CTk):
             # pass udid to skip device selection prompt
             udid = dev.identifier if dev else None
             ok, msg, proc, addr, port = start_tunnel(udid=udid, progress_callback=self._l)
+
+            # Auto-heal pairing records created before altIRK support: they
+            # cannot be matched over Bonjour and make the tunnel fail.
+            if not ok and msg == STALE_PAIRING:
+                self._l("Outdated pairing record found — repairing automatically...", "warning")
+                if dev:
+                    self._l("Your Apple TV will show a PIN. Enter it to re-pair.", "warning")
+                    ok_pair, msg_pair = pair_device(dev, pin_callback=self._ask_pin,
+                                                    progress_callback=self._l)
+                    if ok_pair:
+                        dev.paired = True
+                        self._l(f"{msg_pair} Retrying tunnel...", "success")
+                        ok, msg, proc, addr, port = start_tunnel(udid=udid, progress_callback=self._l)
+                    else:
+                        msg = f"Re-pairing failed: {msg_pair}"
+                else:
+                    removed = clear_stale_pair_records()
+                    self._l(f"Removed {removed} outdated pairing record(s). "
+                            "Scan and Pair again, then Start Tunnel.", "warning")
+                    msg = "No device selected for automatic re-pairing"
+
             if ok:
                 self.app_state.tunnel_proc = proc
                 self.app_state.rsd_address = addr
@@ -793,9 +994,7 @@ class ATVLoaderApp(ctk.CTk):
 
     def destroy(self):
         # clean up tunnel on exit
-        if self.app_state.tunnel_proc:
-            try: self.app_state.tunnel_proc.terminate()
-            except: pass
+        _terminate_process(self.app_state.tunnel_proc)
         if _bg_loop and _bg_loop.is_running():
             _bg_loop.call_soon_threadsafe(_bg_loop.stop)
         super().destroy()
