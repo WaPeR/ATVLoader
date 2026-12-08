@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Runtime / generated
+*.log
+logs/
+
+# Signing material — NEVER commit these
+*.p12
+*.pfx
+*.mobileprovision
+*.ipa
+*.cer
+*.key
+*.pem
+
+# External signing binary (download separately, see README)
+/zsign.exe
+/bin/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

@@ -1,7 +1,7 @@
 @echo off
 title ATVLoader - Build EXE
 echo.
-echo     ATVLoader v1.1 - Building EXE
+echo     ATVLoader v1.2 - Building EXE
 echo.
 
 echo   Checking prerequisites...
@@ -71,7 +71,6 @@ python -m PyInstaller ^
     --collect-all "ipsw_parser" ^
     --collect-all "pyimg4" ^
     --collect-all "hyperframe" ^
-    --collect-all "inquirer3" ^
     --hidden-import "pymobiledevice3" ^
     --hidden-import "pymobiledevice3.remote" ^
     --hidden-import "pymobiledevice3.remote.tunnel_service" ^
@@ -99,7 +98,6 @@ python -m PyInstaller ^
     --hidden-import "pytun_pmd3" ^
     --hidden-import "hyperframe" ^
     --hidden-import "ifaddr" ^
-    --hidden-import "inquirer3" ^
     --hidden-import "ctypes" ^
     "%~dp0atvloader.py"
 
