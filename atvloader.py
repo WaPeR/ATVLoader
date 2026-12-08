@@ -25,7 +25,7 @@ from typing import Optional
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
-__version__ = "1.1"
+__version__ = "1.2"
 
 
 def _setup_logging():

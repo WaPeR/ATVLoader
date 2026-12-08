@@ -1,7 +1,7 @@
 @echo off
 title ATVLoader - Build EXE
 echo.
-echo     ATVLoader v1.1 - Building EXE
+echo     ATVLoader v1.2 - Building EXE
 echo.
 
 echo   Checking prerequisites...
