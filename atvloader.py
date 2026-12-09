@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 import customtkinter as ctk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, font as tkfont, messagebox
 
 __version__ = "1.3"
 
@@ -621,6 +621,11 @@ def _short_path(path, limit=64):
     return f"{path[:left]}...{path[-right:]}"
 
 
+def _clip(text, limit=24):
+    """Ellipsis a short label at the end."""
+    return text if len(text) <= limit else f"{text[:limit - 1]}…"
+
+
 def _primary_button(parent, text, command=None, **kw):
     return ctk.CTkButton(
         parent, text=text, command=command,
@@ -750,7 +755,7 @@ class LogPanel(ctk.CTkFrame):
                       command=self.clear).pack(side="right")
 
         self.tb = ctk.CTkTextbox(self, font=(F_MONO, 11), fg_color=C["bg"],
-                                 text_color=C["dim"], corner_radius=10, height=132,
+                                 text_color=C["dim"], corner_radius=10, height=110,
                                  wrap="word", state="disabled")
         self.tb.pack(padx=10, pady=(0, 10), fill="both", expand=True)
         for level, color in (("info", C["dim"]), ("success", C["ok"]),
@@ -776,10 +781,12 @@ class FilePicker(ctk.CTkFrame):
     def __init__(self, parent, label, ftypes, on_select=None, **kw):
         super().__init__(parent, fg_color="transparent", **kw)
         self.ftypes, self.on_select, self.filepath = ftypes, on_select, None
+        self._budget = 0
 
         self.box = ctk.CTkFrame(self, fg_color=C["input"], corner_radius=10,
                                 border_width=1, border_color=C["border"])
         self.box.pack(fill="x")
+        self.box.bind("<Configure>", self._fit)
 
         left = ctk.CTkFrame(self.box, fg_color="transparent")
         left.pack(side="left", fill="x", expand=True, padx=(12, 8), pady=8)
@@ -794,6 +801,32 @@ class FilePicker(ctk.CTkFrame):
         _ghost_button(self.box, "Browse", self._browse, height=32,
                       font_size=11, width=84).pack(side="right", padx=8)
 
+    def _fit_chars(self, width_px):
+        """Characters of the mono path label that fit before the Browse button."""
+        scale = self._get_widget_scaling()
+        char_px = None
+        for attr in ("_label", "_text_label"):
+            try:
+                spec = getattr(self.pl, attr).cget("font")
+                char_px = tkfont.Font(root=self, font=spec).measure("0")
+                break
+            except Exception:
+                continue
+        if not char_px:
+            char_px = tkfont.Font(root=self, family=F_MONO,
+                                  size=-max(9, int(11 * scale))).measure("0")
+        reserved = int(128 * scale)
+        return max(14, (width_px - reserved) // max(1, char_px))
+
+    def _fit(self, event=None):
+        if not self.filepath:
+            return
+        width = event.width if event is not None else self.box.winfo_width()
+        budget = self._fit_chars(width)
+        if budget != self._budget:
+            self._budget = budget
+            self.pv.set(_short_path(self.filepath, budget))
+
     def _browse(self):
         p = filedialog.askopenfilename(filetypes=self.ftypes)
         if p:
@@ -802,11 +835,33 @@ class FilePicker(ctk.CTkFrame):
             self.pl.configure(text_color=C["text"])
             self.lbl.configure(text_color=C["ok"])
             self.box.configure(border_color=C["ok"])
+            self._budget = 0
+            self._fit()
             if self.on_select:
                 self.on_select(p)
 
     def get_path(self):
         return self.filepath
+
+
+class TipsCard(ctk.CTkFrame):
+    """Small static panel with usage reminders, fills the left column."""
+
+    def __init__(self, parent, **kw):
+        super().__init__(parent, fg_color=C["surface"], corner_radius=14,
+                         border_width=1, border_color=C["border"], **kw)
+        ctk.CTkLabel(self, text="GOOD TO KNOW", font=(F_UI, 9, "bold"), height=14,
+                     text_color=C["muted"], anchor="w").pack(
+            fill="x", padx=16, pady=(10, 6))
+        for text in (
+            "Signed apps go to ~/ATVLoader",
+            "Pair again every session",
+            "Run as administrator for the tunnel",
+            "Everything stays local",
+        ):
+            ctk.CTkLabel(self, text=f"·  {text}", font=(F_UI, 10), height=18,
+                         text_color=C["dim"], anchor="w").pack(
+                fill="x", padx=16, pady=(0, 2))
 
 
 class StepCard(ctk.CTkFrame):
@@ -822,7 +877,7 @@ class StepCard(ctk.CTkFrame):
         body.pack(side="left", fill="both", expand=True)
 
         head = ctk.CTkFrame(body, fg_color="transparent")
-        head.pack(fill="x", padx=16, pady=(14, 0))
+        head.pack(fill="x", padx=16, pady=(11, 0))
         self.badge = ctk.CTkLabel(head, text=str(num), width=30, height=30,
                                   font=(F_UI, 12, "bold"), fg_color=C["accent_soft"],
                                   corner_radius=15, text_color=C["text"])
@@ -830,10 +885,10 @@ class StepCard(ctk.CTkFrame):
 
         titles = ctk.CTkFrame(head, fg_color="transparent")
         titles.pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(titles, text=title, font=(F_UI, 14, "bold"),
+        ctk.CTkLabel(titles, text=title, font=(F_UI, 14, "bold"), height=21,
                      text_color=C["text"], anchor="w").pack(fill="x")
         if subtitle:
-            ctk.CTkLabel(titles, text=subtitle, font=(F_UI, 10),
+            ctk.CTkLabel(titles, text=subtitle, font=(F_UI, 10), height=15,
                          text_color=C["muted"], anchor="w").pack(fill="x")
 
         self.status = ctk.CTkLabel(head, text="  WAITING  ", height=22,
@@ -842,7 +897,7 @@ class StepCard(ctk.CTkFrame):
         self.status.pack(side="right")
 
         self.content = ctk.CTkFrame(body, fg_color="transparent", height=1)
-        self.content.pack(fill="x", padx=16, pady=(10, 16))
+        self.content.pack(fill="x", padx=16, pady=(8, 11))
 
     def set_status(self, text, color=None):
         if not text:
@@ -881,10 +936,11 @@ class ATVLoaderApp(ctk.CTk):
         self.app_state.zsign_path = find_zsign()
         self._busy = False
         self._pw_visible = False
+        self._bar_visible = None
 
         self.title("ATVLoader")
         self.configure(fg_color=C["bg"])
-        self.minsize(760, 680)
+        self.minsize(840, 620)
         self._place_window()
         self._set_window_icon()
         _ensure_bg_loop()
@@ -902,8 +958,8 @@ class ATVLoaderApp(ctk.CTk):
             pass
         sw = self.winfo_screenwidth() / scale
         sh = self.winfo_screenheight() / scale
-        w = min(820, sw - 60)
-        h = min(820, sh - 90)
+        w = min(1040, sw - 60)
+        h = min(710, sh - 90)
         x = max(0, (sw - w) / 2)
         y = max(0, (sh - h) / 2 - 10)
         self.geometry(f"{int(w)}x{int(h)}+{int(x)}+{int(y)}")
@@ -921,7 +977,7 @@ class ATVLoaderApp(ctk.CTk):
 
     def _build(self):
         hdr = ctk.CTkFrame(self, fg_color="transparent")
-        hdr.pack(fill="x", padx=24, pady=(18, 12))
+        hdr.pack(fill="x", padx=24, pady=(14, 10))
 
         ctk.CTkLabel(hdr, text="▶", width=46, height=46, font=(F_UI, 17, "bold"),
                      fg_color=C["accent"], corner_radius=14,
@@ -938,8 +994,8 @@ class ATVLoaderApp(ctk.CTk):
                      font=(F_MONO, 10, "bold"), text_color=C["accent_h"],
                      fg_color=C["accent_soft"], corner_radius=8).pack(side="right")
 
-        chips = ctk.CTkFrame(self, fg_color="transparent")
-        chips.pack(fill="x", padx=24, pady=(0, 14))
+        chips = ctk.CTkFrame(hdr, fg_color="transparent")
+        chips.pack(side="right", padx=(12, 12))
         self.chip_zsign = StatusChip(chips, "zsign")
         self.chip_zsign.pack(side="left", padx=(0, 8))
         self.chip_pmd = StatusChip(chips, "pymobiledevice3")
@@ -952,27 +1008,70 @@ class ATVLoaderApp(ctk.CTk):
             scrollbar_button_color=C["border"], scrollbar_button_hover_color=C["dim"],
         )
         self.scroll.pack(fill="both", expand=True, padx=24, pady=(0, 2))
-        self._s1(); self._connector()
-        self._s2(); self._connector()
-        self._s3(); self._connector()
+
+        cols = ctk.CTkFrame(self.scroll, fg_color="transparent")
+        cols.pack(fill="both", expand=True)
+        cols.grid_columnconfigure(0, weight=1, uniform="col")
+        cols.grid_columnconfigure(1, weight=1, uniform="col")
+
+        self.col_left = ctk.CTkFrame(cols, fg_color="transparent")
+        self.col_left.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
+        self.col_right = ctk.CTkFrame(cols, fg_color="transparent")
+        self.col_right.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+
+        for col, caption in ((self.col_left, "PREPARE THE APP"),
+                             (self.col_right, "SEND IT TO YOUR APPLE TV")):
+            ctk.CTkLabel(col, text=caption, font=(F_UI, 9, "bold"),
+                         text_color=C["muted"], anchor="w").pack(
+                fill="x", padx=(16, 0), pady=(0, 6))
+
+        self._s1()
+        self._connector(self.col_left)
+        self._s2()
+        self.tips = TipsCard(self.col_left)
+        self.tips.pack(fill="both", expand=True, pady=(10, 0))
+        self._s3()
+        self._connector(self.col_right)
         self._s4()
+
+        self.logp = LogPanel(self.col_right)
+        self.logp.pack(fill="both", expand=True, pady=(10, 0))
 
         self.prog = ctk.CTkProgressBar(self, height=4, corner_radius=2,
                                        fg_color=C["surface_alt"], progress_color=C["accent"],
                                        indeterminate_speed=1.2)
-        self.prog.pack(fill="x", padx=24, pady=(8, 10))
+        self.prog.pack(fill="x", padx=24, pady=(6, 8))
         self.prog.set(0)
 
-        self.logp = LogPanel(self)
-        self.logp.pack(fill="x", padx=24, pady=(0, 16))
+        self.bind("<Configure>", lambda e: self.after_idle(self._sync_scrollbar))
+        self.scroll._parent_canvas.bind(
+            "<Configure>", lambda e: self.after_idle(self._sync_scrollbar), add="+")
+        self.scroll.bind(
+            "<Configure>", lambda e: self.after_idle(self._sync_scrollbar), add="+")
+        self.after(120, self._sync_scrollbar)
+        self.after(450, self._sync_scrollbar)
 
-    def _connector(self):
-        ctk.CTkFrame(self.scroll, width=2, height=10, fg_color=C["border"],
+    def _sync_scrollbar(self):
+        """Blend the scrollbar into the background when the content fits."""
+        try:
+            bar = self.scroll._scrollbar
+            needed = self.scroll._parent_canvas.yview() != (0.0, 1.0)
+            if needed == self._bar_visible:
+                return
+            self._bar_visible = needed
+            bar.configure(
+                button_color=C["border"] if needed else C["bg"],
+                fg_color=C["bg"], button_hover_color=C["dim"])
+        except Exception:
+            pass
+
+    def _connector(self, parent):
+        ctk.CTkFrame(parent, width=2, height=10, fg_color=C["border"],
                      corner_radius=1).pack(anchor="w", padx=(34, 0))
 
     # -- step 1: ipa --
     def _s1(self):
-        self.step1 = StepCard(self.scroll, 1, "Select IPA",
+        self.step1 = StepCard(self.col_left, 1, "Select IPA",
                               "Pick the tvOS app you want to install")
         self.step1.pack(fill="x")
         self.ipa_fp = FilePicker(self.step1.content, "IPA file",
@@ -993,7 +1092,7 @@ class ATVLoaderApp(ctk.CTk):
                         info = plistlib.load(zf.open(n))
                         bid = info.get("CFBundleIdentifier", "?")
                         bn = info.get("CFBundleDisplayName", info.get("CFBundleName", "?"))
-                        self.step1.set_status(f"{bn} · {bid}", C["text"])
+                        self.step1.set_status(_clip(str(bn), 22), C["text"])
                         self.logp.append(f"  Bundle: {bid}")
                         break
         except Exception as e:
@@ -1001,7 +1100,7 @@ class ATVLoaderApp(ctk.CTk):
 
     # -- step 2: signing --
     def _s2(self):
-        self.step2 = StepCard(self.scroll, 2, "Sign the app",
+        self.step2 = StepCard(self.col_left, 2, "Sign the app",
                               "Use your Apple certificate and provisioning profile")
         self.step2.pack(fill="x")
 
@@ -1012,7 +1111,7 @@ class ATVLoaderApp(ctk.CTk):
         row = ctk.CTkFrame(self.step2.content, fg_color="transparent")
         row.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(row, text="Password", font=(F_UI, 11, "bold"), text_color=C["dim"],
-                     width=128, anchor="w").pack(side="left", padx=(14, 8))
+                     width=104, anchor="w").pack(side="left", padx=(10, 8))
         self.pw = ctk.CTkEntry(row, show="•", font=(F_MONO, 12), fg_color=C["input"],
                                border_color=C["border"], text_color=C["text"], height=34,
                                corner_radius=8, placeholder_text="leave blank if none")
@@ -1028,7 +1127,7 @@ class ATVLoaderApp(ctk.CTk):
         row2 = ctk.CTkFrame(self.step2.content, fg_color="transparent")
         row2.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(row2, text="Bundle ID", font=(F_UI, 11, "bold"), text_color=C["dim"],
-                     width=128, anchor="w").pack(side="left", padx=(14, 8))
+                     width=104, anchor="w").pack(side="left", padx=(10, 8))
         self.bid = ctk.CTkEntry(row2, font=(F_MONO, 12), fg_color=C["input"],
                                 border_color=C["border"], text_color=C["text"], height=34,
                                 corner_radius=8, placeholder_text="com.example.app (optional)")
@@ -1039,20 +1138,26 @@ class ATVLoaderApp(ctk.CTk):
 
     # -- step 3: connect --
     def _s3(self):
-        self.step3 = StepCard(self.scroll, 3, "Connect Apple TV",
+        self.step3 = StepCard(self.col_right, 3, "Connect Apple TV",
                               "Scan, pair with the PIN and open the tunnel")
         self.step3.pack(fill="x")
 
-        ctk.CTkLabel(self.step3.content,
-                     text="Pair every session. On Apple TV: Settings → Remotes and Devices → "
-                          "Remote App and Devices.",
-                     font=(F_UI, 10), text_color=C["muted"], anchor="w",
-                     justify="left", wraplength=620).pack(fill="x", pady=(0, 10))
+        self.hint = ctk.CTkLabel(
+            self.step3.content,
+            text="Pair every session. On Apple TV: Settings → Remotes and Devices → "
+                 "Remote App and Devices.",
+            font=(F_UI, 10), text_color=C["muted"], anchor="w",
+            justify="left", wraplength=340)
+        self.hint.pack(fill="x", pady=(0, 10))
+        self.step3.content.bind(
+            "<Configure>",
+            lambda e: self.hint.configure(
+                wraplength=max(160, int(e.width / self.hint._get_widget_scaling()) - 4)))
 
         sel_row = ctk.CTkFrame(self.step3.content, fg_color="transparent")
         sel_row.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(sel_row, text="Device", font=(F_UI, 11, "bold"), text_color=C["dim"],
-                     width=70, anchor="w").pack(side="left", padx=(2, 8))
+                     width=62, anchor="w").pack(side="left", padx=(2, 8))
         self.dev_dropdown = ctk.CTkOptionMenu(
             sel_row, values=["No devices — click Scan"],
             font=(F_MONO, 11), fg_color=C["input"], button_color=C["accent"],
@@ -1065,17 +1170,17 @@ class ATVLoaderApp(ctk.CTk):
 
         buttons = ctk.CTkFrame(self.step3.content, fg_color="transparent")
         buttons.pack(fill="x")
-        self.scan_b = _ghost_button(buttons, "1. Scan", self._scan, width=120)
-        self.scan_b.pack(side="left", padx=(0, 6))
-        self.pair_b = _ghost_button(buttons, "2. Pair", self._pair, width=120)
-        self.pair_b.pack(side="left", padx=(0, 6))
-        self.tun_b = _primary_button(buttons, "3. Start Tunnel", self._tunnel,
-                                     height=34, font_size=12, width=170)
-        self.tun_b.pack(side="left", fill="x", expand=True)
+        self.scan_b = _ghost_button(buttons, "1. Scan", self._scan)
+        self.scan_b.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.pair_b = _ghost_button(buttons, "2. Pair", self._pair)
+        self.pair_b.pack(side="left", fill="x", expand=True, padx=(5, 0))
+        self.tun_b = _primary_button(self.step3.content, "3. Start Tunnel", self._tunnel,
+                                     height=34, font_size=12)
+        self.tun_b.pack(fill="x", pady=(8, 0))
 
     # -- step 4: install --
     def _s4(self):
-        self.step4 = StepCard(self.scroll, 4, "Install to Apple TV",
+        self.step4 = StepCard(self.col_right, 4, "Install to Apple TV",
                               "Send the signed app over the tunnel")
         self.step4.pack(fill="x")
         self.inst_btn = _primary_button(self.step4.content, "Install App",

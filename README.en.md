@@ -10,13 +10,12 @@
 Sideload tvOS apps to your Apple TV from Windows. **No Mac, no Xcode.**
 
 <p align="center">
-  <img src="docs/screenshot-top.png" width="44%" alt="ATVLoader: steps 1 and 2">
-  <img src="docs/screenshot-bottom.png" width="44%" alt="ATVLoader: steps 3 and 4">
+  <img src="docs/screenshot.png" width="72%" alt="ATVLoader: steps 1-2 on the left, 3-4 and the log on the right">
 </p>
 
 ## Features
 
-- Desktop UI with dependency status (`zsign`, `pymobiledevice3`, admin) and visible progress.
+- Two-column desktop UI (steps and log always in view), with dependency status (`zsign`, `pymobiledevice3`, admin) and visible progress.
 - IPA signing with [zsign](https://github.com/zhlynn/zsign).
 - Discovers your Apple TV over Bonjour and pairs it with the on-screen PIN.
 - Opens the tunnel with `pymobiledevice3` and installs the signed app.

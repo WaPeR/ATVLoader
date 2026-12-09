@@ -10,13 +10,12 @@
 Instala apps de tvOS en tu Apple TV desde Windows. **Sin Mac, sin Xcode.**
 
 <p align="center">
-  <img src="docs/screenshot-top.png" width="44%" alt="ATVLoader: pasos 1 y 2">
-  <img src="docs/screenshot-bottom.png" width="44%" alt="ATVLoader: pasos 3 y 4">
+  <img src="docs/screenshot.png" width="72%" alt="ATVLoader: pasos 1-2 a la izquierda, 3-4 y el registro a la derecha">
 </p>
 
 ## Características
 
-- Interfaz de escritorio con estado de dependencias (`zsign`, `pymobiledevice3`, admin) y progreso visible.
+- Interfaz de escritorio en dos columnas (pasos y registro siempre a la vista), con estado de dependencias (`zsign`, `pymobiledevice3`, admin) y progreso visible.
 - Firma de IPAs con [zsign](https://github.com/zhlynn/zsign).
 - Descubre tu Apple TV por Bonjour y la empareja con el PIN que aparece en pantalla.
 - Abre el túnel con `pymobiledevice3` e instala la app firmada.
