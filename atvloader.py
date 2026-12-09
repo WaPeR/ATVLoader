@@ -25,7 +25,7 @@ from typing import Optional
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
-__version__ = "1.2"
+__version__ = "1.3"
 
 
 def _setup_logging():
@@ -587,247 +587,566 @@ def install_ipa(ipa_path, rsd_address, rsd_port, progress_callback=None):
 
 # -- gui --
 C = {
-    "bg": "#0a0a0f", "card": "#12121a", "card_h": "#1a1a25", "input": "#1e1e2a",
-    "border": "#2a2a3a", "text": "#e0e0e8", "dim": "#7a7a8a", "muted": "#4a4a5a",
-    "accent": "#6c5ce7", "accent_h": "#7c6cf7", "ok": "#00d68f", "warn": "#f0a500", "err": "#ff4757",
+    "bg": "#0a0c11",
+    "surface": "#11141d",
+    "surface_alt": "#171c28",
+    "input": "#1b2130",
+    "border": "#252c3c",
+    "border_h": "#39425a",
+    "text": "#e9ecf5",
+    "dim": "#8b93a8",
+    "muted": "#5b6378",
+    "accent": "#7b5cff",
+    "accent_h": "#947dff",
+    "accent_soft": "#241f45",
+    "ok": "#2ee6a8",
+    "ok_soft": "#0e2f27",
+    "warn": "#ffb020",
+    "warn_soft": "#32260b",
+    "err": "#ff5c6c",
+    "err_soft": "#331319",
 }
+
+F_UI = "Segoe UI"
+F_MONO = "Consolas"
+
+
+def _short_path(path, limit=64):
+    """Middle-ellipsis a long path so it fits on one line."""
+    if len(path) <= limit:
+        return path
+    keep = limit - 3
+    left = keep // 2
+    right = keep - left
+    return f"{path[:left]}...{path[-right:]}"
+
+
+def _primary_button(parent, text, command=None, **kw):
+    return ctk.CTkButton(
+        parent, text=text, command=command,
+        height=kw.pop("height", 40), corner_radius=10,
+        font=(F_UI, kw.pop("font_size", 13), "bold"),
+        fg_color=C["accent"], hover_color=C["accent_h"],
+        text_color="#ffffff", text_color_disabled="#cfc9ff", **kw,
+    )
+
+
+def _ghost_button(parent, text, command=None, **kw):
+    return ctk.CTkButton(
+        parent, text=text, command=command,
+        height=kw.pop("height", 34), corner_radius=9,
+        font=(F_UI, kw.pop("font_size", 12), "bold"),
+        fg_color=C["surface_alt"], hover_color=C["input"],
+        border_width=1, border_color=C["border"],
+        text_color=C["text"], text_color_disabled=C["muted"], **kw,
+    )
+
+
+def _window_icon(size=64):
+    """Draw the window icon at runtime; returns None if Pillow is unavailable."""
+    try:
+        from PIL import Image, ImageDraw
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((1, 1, size - 2, size - 2), radius=15, fill=C["accent"])
+        draw.polygon(
+            [(size * 0.38, size * 0.28), (size * 0.38, size * 0.72), (size * 0.74, size * 0.50)],
+            fill="#ffffff",
+        )
+        return img
+    except Exception:
+        return None
+
+
+class StatusChip(ctk.CTkFrame):
+    """Small pill that shows whether an optional dependency is available."""
+
+    def __init__(self, parent, label, **kw):
+        super().__init__(parent, fg_color=C["surface"], corner_radius=9,
+                         border_width=1, border_color=C["border"], **kw)
+        self.dot = ctk.CTkLabel(self, text="●", width=12, font=(F_UI, 9), text_color=C["muted"])
+        self.dot.pack(side="left", padx=(10, 5))
+        self.txt = ctk.CTkLabel(self, text=label, font=(F_UI, 11), text_color=C["dim"])
+        self.txt.pack(side="left", padx=(0, 10))
+
+    def set(self, state, label=None):
+        self.dot.configure(text_color={
+            "ok": C["ok"], "warn": C["warn"], "err": C["err"],
+        }.get(state, C["muted"]))
+        self.txt.configure(text_color=C["text"] if state == "ok" else C["dim"])
+        if label is not None:
+            self.txt.configure(text=label)
+
 
 class PinDialog(ctk.CTkToplevel):
     def __init__(self, parent):
         super().__init__(parent)
-        self.title("Enter Apple TV PIN")
-        self.geometry("400x220")
+        self.title("Pair Apple TV")
         self.configure(fg_color=C["bg"])
         self.resizable(False, False)
-        self.grab_set()
+        self.transient(parent)
         self.pin_value = None
-        ctk.CTkLabel(self, text="Enter the PIN shown on your Apple TV",
-                     font=("Segoe UI", 14, "bold"), text_color=C["text"]).pack(pady=(24, 4))
-        ctk.CTkLabel(self, text="Check your TV screen for a 6-digit code",
-                     font=("Segoe UI", 11), text_color=C["dim"]).pack(pady=(0, 16))
-        self.entry = ctk.CTkEntry(self, font=("JetBrains Mono", 28), fg_color=C["input"],
-                                  border_color=C["accent"], text_color=C["text"],
-                                  height=50, width=200, justify="center", placeholder_text="000000")
-        self.entry.pack(pady=(0, 16))
-        self.entry.focus()
+
+        card = ctk.CTkFrame(self, fg_color=C["surface"], corner_radius=16,
+                            border_width=1, border_color=C["border"])
+        card.pack(fill="both", expand=True, padx=14, pady=14)
+
+        ctk.CTkLabel(card, text="Enter the PIN from your Apple TV",
+                     font=(F_UI, 15, "bold"), text_color=C["text"]).pack(pady=(22, 2))
+        ctk.CTkLabel(card, text="A 6-digit code is shown on your TV screen",
+                     font=(F_UI, 11), text_color=C["dim"]).pack(pady=(0, 14))
+
+        self.entry = ctk.CTkEntry(
+            card, font=(F_MONO, 30, "bold"), fg_color=C["bg"],
+            border_color=C["accent"], border_width=2, text_color=C["text"],
+            height=56, width=220, justify="center", placeholder_text="••••••",
+            corner_radius=12,
+        )
+        self.entry.pack()
+
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=24, pady=(16, 20))
+        _ghost_button(row, "Cancel", self._cancel, height=38).pack(
+            side="left", fill="x", expand=True, padx=(0, 6))
+        _primary_button(row, "Pair", self._ok, height=38).pack(
+            side="left", fill="x", expand=True, padx=(6, 0))
+
         self.entry.bind("<Return>", lambda e: self._ok())
-        ctk.CTkButton(self, text="Pair", height=40, width=200, font=("Segoe UI", 14, "bold"),
-                      fg_color=C["accent"], hover_color=C["accent_h"], text_color="white",
-                      command=self._ok).pack()
+        self.bind("<Escape>", lambda e: self._cancel())
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+
         self.update_idletasks()
-        x = parent.winfo_x() + (parent.winfo_width() - 400) // 2
-        y = parent.winfo_y() + (parent.winfo_height() - 220) // 2
-        self.geometry(f"+{x}+{y}")
+        w, h = 430, 275
+        x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
+        self.geometry(f"{w}x{h}+{max(x, 0)}+{max(y, 0)}")
+        self.after(120, lambda: self.entry.focus_force() if self.winfo_exists() else None)
+        self.grab_set()
 
     def _ok(self):
-        self.pin_value = self.entry.get().strip()
+        self.pin_value = self.entry.get().strip() or None
+        self.destroy()
+
+    def _cancel(self):
+        self.pin_value = None
         self.destroy()
 
     def get_pin(self):
         self.wait_window()
         return self.pin_value
 
+
 class LogPanel(ctk.CTkFrame):
     def __init__(self, parent, **kw):
-        super().__init__(parent, fg_color=C["card"], corner_radius=12, **kw)
-        ctk.CTkLabel(self, text="LOG", font=("JetBrains Mono", 11, "bold"),
-                     text_color=C["dim"], anchor="w").pack(padx=16, pady=(12, 4), fill="x")
-        self.tb = ctk.CTkTextbox(self, font=("JetBrains Mono", 11), fg_color=C["bg"],
-                                 text_color=C["dim"], corner_radius=8, height=140, wrap="word", state="disabled")
-        self.tb.pack(padx=12, pady=(0, 12), fill="both", expand=True)
+        super().__init__(parent, fg_color=C["surface"], corner_radius=14,
+                         border_width=1, border_color=C["border"], **kw)
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.pack(fill="x", padx=14, pady=(10, 2))
+        ctk.CTkLabel(head, text="ACTIVITY", font=(F_UI, 10, "bold"),
+                     text_color=C["muted"]).pack(side="left")
+        ctk.CTkButton(head, text="Clear", width=54, height=22, font=(F_UI, 10),
+                      fg_color="transparent", hover_color=C["surface_alt"],
+                      text_color=C["dim"], corner_radius=6,
+                      command=self.clear).pack(side="right")
+
+        self.tb = ctk.CTkTextbox(self, font=(F_MONO, 11), fg_color=C["bg"],
+                                 text_color=C["dim"], corner_radius=10, height=132,
+                                 wrap="word", state="disabled")
+        self.tb.pack(padx=10, pady=(0, 10), fill="both", expand=True)
+        for level, color in (("info", C["dim"]), ("success", C["ok"]),
+                             ("warning", C["warn"]), ("error", C["err"]),
+                             ("time", C["muted"])):
+            self.tb.tag_config(level, foreground=color)
 
     def append(self, text, level="info"):
         self.tb.configure(state="normal")
-        p = {"info": "›", "success": "✓", "warning": "⚠", "error": "✗"}.get(level, "›")
-        self.tb.insert("end", f"  {time.strftime('%H:%M:%S')}  {p}  {text}\n")
+        prefix = {"info": "›", "success": "✓", "warning": "⚠", "error": "✗"}.get(level, "›")
+        self.tb.insert("end", f"  {time.strftime('%H:%M:%S')}  ", "time")
+        self.tb.insert("end", f"{prefix}  {text}\n", level)
         self.tb.see("end")
         self.tb.configure(state="disabled")
+
+    def clear(self):
+        self.tb.configure(state="normal")
+        self.tb.delete("1.0", "end")
+        self.tb.configure(state="disabled")
+
 
 class FilePicker(ctk.CTkFrame):
     def __init__(self, parent, label, ftypes, on_select=None, **kw):
         super().__init__(parent, fg_color="transparent", **kw)
         self.ftypes, self.on_select, self.filepath = ftypes, on_select, None
-        ctk.CTkLabel(self, text=label, font=("Segoe UI", 12, "bold"),
-                     text_color=C["text"], anchor="w", width=140).pack(side="left", padx=(0, 8))
+
+        self.box = ctk.CTkFrame(self, fg_color=C["input"], corner_radius=10,
+                                border_width=1, border_color=C["border"])
+        self.box.pack(fill="x")
+
+        left = ctk.CTkFrame(self.box, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True, padx=(12, 8), pady=8)
+        self.lbl = ctk.CTkLabel(left, text=label, font=(F_UI, 11, "bold"), height=16,
+                                text_color=C["dim"], anchor="w")
+        self.lbl.pack(fill="x")
         self.pv = ctk.StringVar(value="No file selected")
-        self.pl = ctk.CTkLabel(self, textvariable=self.pv, font=("JetBrains Mono", 11),
-                               text_color=C["dim"], anchor="w")
-        self.pl.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        ctk.CTkButton(self, text="Browse", width=80, height=32, font=("Segoe UI", 12),
-                      fg_color=C["input"], hover_color=C["card_h"], border_width=1,
-                      border_color=C["border"], text_color=C["text"], command=self._browse).pack(side="right")
+        self.pl = ctk.CTkLabel(left, textvariable=self.pv, font=(F_MONO, 11), height=18,
+                               text_color=C["muted"], anchor="w")
+        self.pl.pack(fill="x")
+
+        _ghost_button(self.box, "Browse", self._browse, height=32,
+                      font_size=11, width=84).pack(side="right", padx=8)
 
     def _browse(self):
         p = filedialog.askopenfilename(filetypes=self.ftypes)
         if p:
-            self.filepath = p; self.pv.set(Path(p).name)
+            self.filepath = p
+            self.pv.set(_short_path(p))
             self.pl.configure(text_color=C["text"])
-            if self.on_select: self.on_select(p)
+            self.lbl.configure(text_color=C["ok"])
+            self.box.configure(border_color=C["ok"])
+            if self.on_select:
+                self.on_select(p)
 
-    def get_path(self): return self.filepath
+    def get_path(self):
+        return self.filepath
+
 
 class StepCard(ctk.CTkFrame):
-    def __init__(self, parent, num, title, **kw):
-        super().__init__(parent, fg_color=C["card"], corner_radius=12, border_width=1, border_color=C["border"], **kw)
-        h = ctk.CTkFrame(self, fg_color="transparent"); h.pack(fill="x", padx=16, pady=(16, 8))
-        self.badge = ctk.CTkLabel(h, text=str(num), width=28, height=28, font=("Segoe UI", 12, "bold"),
-                                  fg_color=C["accent"], corner_radius=14, text_color="white")
-        self.badge.pack(side="left", padx=(0, 12))
-        ctk.CTkLabel(h, text=title, font=("Segoe UI", 15, "bold"), text_color=C["text"],
-                     anchor="w").pack(side="left", fill="x", expand=True)
-        self.status = ctk.CTkLabel(h, text="", font=("Segoe UI", 11), text_color=C["dim"])
-        self.status.pack(side="right")
-        self.content = ctk.CTkFrame(self, fg_color="transparent")
-        self.content.pack(fill="x", padx=16, pady=(0, 16))
+    def __init__(self, parent, num, title, subtitle="", **kw):
+        super().__init__(parent, fg_color=C["surface"], corner_radius=14, height=1,
+                         border_width=1, border_color=C["border"], **kw)
+        self._num = num
 
-    def set_status(self, t, c=None): self.status.configure(text=t, text_color=c or C["dim"])
-    def mark_ok(self): self.badge.configure(fg_color=C["ok"], text="✓"); self.configure(border_color=C["ok"])
-    def mark_err(self): self.badge.configure(fg_color=C["err"]); self.configure(border_color=C["err"])
-    def reset(self): self.badge.configure(fg_color=C["accent"]); self.configure(border_color=C["border"]); self.set_status("")
+        self._accent = ctk.CTkFrame(self, width=3, height=1, fg_color=C["accent"], corner_radius=2)
+        self._accent.pack(side="left", fill="y")
+
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(side="left", fill="both", expand=True)
+
+        head = ctk.CTkFrame(body, fg_color="transparent")
+        head.pack(fill="x", padx=16, pady=(14, 0))
+        self.badge = ctk.CTkLabel(head, text=str(num), width=30, height=30,
+                                  font=(F_UI, 12, "bold"), fg_color=C["accent_soft"],
+                                  corner_radius=15, text_color=C["text"])
+        self.badge.pack(side="left", padx=(0, 12))
+
+        titles = ctk.CTkFrame(head, fg_color="transparent")
+        titles.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(titles, text=title, font=(F_UI, 14, "bold"),
+                     text_color=C["text"], anchor="w").pack(fill="x")
+        if subtitle:
+            ctk.CTkLabel(titles, text=subtitle, font=(F_UI, 10),
+                         text_color=C["muted"], anchor="w").pack(fill="x")
+
+        self.status = ctk.CTkLabel(head, text="  WAITING  ", height=22,
+                                   font=(F_UI, 9, "bold"), fg_color=C["surface_alt"],
+                                   corner_radius=8, text_color=C["muted"])
+        self.status.pack(side="right")
+
+        self.content = ctk.CTkFrame(body, fg_color="transparent", height=1)
+        self.content.pack(fill="x", padx=16, pady=(10, 16))
+
+    def set_status(self, text, color=None):
+        if not text:
+            self.status.configure(text="  WAITING  ", text_color=C["muted"],
+                                  fg_color=C["surface_alt"])
+            return
+        bg = {C["ok"]: C["ok_soft"], C["warn"]: C["warn_soft"],
+              C["err"]: C["err_soft"]}.get(color, C["surface_alt"])
+        self.status.configure(text=f"  {text}  ", text_color=color or C["dim"], fg_color=bg)
+
+    def mark_ok(self):
+        self.badge.configure(fg_color=C["ok"], text="✓", text_color="#04110d")
+        self._accent.configure(fg_color=C["ok"])
+        self.configure(border_color=C["ok"])
+
+    def mark_err(self):
+        self.badge.configure(fg_color=C["err"], text="✕", text_color="#1a0508")
+        self._accent.configure(fg_color=C["err"])
+        self.configure(border_color=C["err"])
+
+    def reset(self):
+        self.badge.configure(fg_color=C["accent_soft"], text=str(self._num), text_color=C["text"])
+        self._accent.configure(fg_color=C["accent"])
+        self.configure(border_color=C["border"])
+        self.set_status("")
+
 
 # -- main app --
 class ATVLoaderApp(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.app_state = AppState()
-        self.app_state.zsign_path = find_zsign()
-        self.title("ATVLoader")
-        self.geometry("780x900")
-        self.minsize(680, 700)
-        self.configure(fg_color=C["bg"])
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
+
+        self.app_state = AppState()
+        self.app_state.zsign_path = find_zsign()
+        self._busy = False
+        self._pw_visible = False
+
+        self.title("ATVLoader")
+        self.configure(fg_color=C["bg"])
+        self.minsize(760, 680)
+        self._place_window()
+        self._set_window_icon()
         _ensure_bg_loop()
         self._build()
         self._check()
+        self._refresh_actions()
+
+    # -- chrome --
+    def _place_window(self):
+        scale = 1.0
+        try:
+            from customtkinter.windows.widgets.scaling.scaling_tracker import ScalingTracker
+            scale = ScalingTracker.get_window_dpi_scaling(self) * ScalingTracker.window_scaling
+        except Exception:
+            pass
+        sw = self.winfo_screenwidth() / scale
+        sh = self.winfo_screenheight() / scale
+        w = min(820, sw - 60)
+        h = min(820, sh - 90)
+        x = max(0, (sw - w) / 2)
+        y = max(0, (sh - h) / 2 - 10)
+        self.geometry(f"{int(w)}x{int(h)}+{int(x)}+{int(y)}")
+
+    def _set_window_icon(self):
+        icon = _window_icon()
+        if icon is None:
+            return
+        try:
+            from PIL import ImageTk
+            self._icon_img = ImageTk.PhotoImage(icon)
+            self.iconphoto(True, self._icon_img)
+        except Exception:
+            pass
 
     def _build(self):
-        hdr = ctk.CTkFrame(self, fg_color="transparent", height=64)
-        hdr.pack(fill="x", padx=24, pady=(20, 4))
-        ctk.CTkLabel(hdr, text="ATVLoader", font=("Segoe UI", 28, "bold"), text_color=C["text"]).pack(side="left")
-        ctk.CTkLabel(hdr, text="  Windows → Apple TV  •  No Xcode  •  No BS",
-                     font=("Segoe UI", 12), text_color=C["dim"]).pack(side="left", padx=(8,0), pady=(8,0))
-        ctk.CTkLabel(hdr, text=f"v{__version__}", font=("JetBrains Mono", 11), text_color=C["muted"]).pack(side="right")
+        hdr = ctk.CTkFrame(self, fg_color="transparent")
+        hdr.pack(fill="x", padx=24, pady=(18, 12))
 
-        self.scroll = ctk.CTkScrollableFrame(self, fg_color="transparent",
-                                             scrollbar_button_color=C["border"], scrollbar_button_hover_color=C["dim"])
-        self.scroll.pack(fill="both", expand=True, padx=24, pady=(8, 8))
-        self._s1(); self._s2(); self._s3(); self._s4()
-        self.logp = LogPanel(self, height=160)
-        self.logp.pack(fill="x", padx=24, pady=(4, 16))
+        ctk.CTkLabel(hdr, text="▶", width=46, height=46, font=(F_UI, 17, "bold"),
+                     fg_color=C["accent"], corner_radius=14,
+                     text_color="#ffffff").pack(side="left", padx=(0, 14))
 
-    # step 1 — ipa
+        titles = ctk.CTkFrame(hdr, fg_color="transparent")
+        titles.pack(side="left")
+        ctk.CTkLabel(titles, text="ATVLoader", font=(F_UI, 25, "bold"),
+                     text_color=C["text"], anchor="w").pack(fill="x")
+        ctk.CTkLabel(titles, text="Sideload tvOS apps from Windows — no Mac, no Xcode",
+                     font=(F_UI, 11), text_color=C["dim"], anchor="w").pack(fill="x")
+
+        ctk.CTkLabel(hdr, text=f" v{__version__} ", width=56, height=26,
+                     font=(F_MONO, 10, "bold"), text_color=C["accent_h"],
+                     fg_color=C["accent_soft"], corner_radius=8).pack(side="right")
+
+        chips = ctk.CTkFrame(self, fg_color="transparent")
+        chips.pack(fill="x", padx=24, pady=(0, 14))
+        self.chip_zsign = StatusChip(chips, "zsign")
+        self.chip_zsign.pack(side="left", padx=(0, 8))
+        self.chip_pmd = StatusChip(chips, "pymobiledevice3")
+        self.chip_pmd.pack(side="left", padx=(0, 8))
+        self.chip_admin = StatusChip(chips, "admin")
+        self.chip_admin.pack(side="left")
+
+        self.scroll = ctk.CTkScrollableFrame(
+            self, fg_color="transparent",
+            scrollbar_button_color=C["border"], scrollbar_button_hover_color=C["dim"],
+        )
+        self.scroll.pack(fill="both", expand=True, padx=24, pady=(0, 2))
+        self._s1(); self._connector()
+        self._s2(); self._connector()
+        self._s3(); self._connector()
+        self._s4()
+
+        self.prog = ctk.CTkProgressBar(self, height=4, corner_radius=2,
+                                       fg_color=C["surface_alt"], progress_color=C["accent"],
+                                       indeterminate_speed=1.2)
+        self.prog.pack(fill="x", padx=24, pady=(8, 10))
+        self.prog.set(0)
+
+        self.logp = LogPanel(self)
+        self.logp.pack(fill="x", padx=24, pady=(0, 16))
+
+    def _connector(self):
+        ctk.CTkFrame(self.scroll, width=2, height=10, fg_color=C["border"],
+                     corner_radius=1).pack(anchor="w", padx=(34, 0))
+
+    # -- step 1: ipa --
     def _s1(self):
-        self.step1 = StepCard(self.scroll, 1, "Select IPA"); self.step1.pack(fill="x", pady=(0,8))
-        self.ipa_fp = FilePicker(self.step1.content, "IPA File", [("IPA", "*.ipa"), ("All", "*.*")], on_select=self._ipa_sel)
-        self.ipa_fp.pack(fill="x", pady=(4,0))
+        self.step1 = StepCard(self.scroll, 1, "Select IPA",
+                              "Pick the tvOS app you want to install")
+        self.step1.pack(fill="x")
+        self.ipa_fp = FilePicker(self.step1.content, "IPA file",
+                                 [("IPA", "*.ipa"), ("All files", "*.*")],
+                                 on_select=self._ipa_sel)
+        self.ipa_fp.pack(fill="x")
 
     def _ipa_sel(self, p):
         self.app_state.ipa_path = p
-        mb = os.path.getsize(p)/1048576
-        self.step1.set_status(f"{mb:.1f} MB"); self.step1.mark_ok()
+        mb = os.path.getsize(p) / 1048576
+        self.step1.set_status(f"{mb:.1f} MB", C["text"])
+        self.step1.mark_ok()
         self.logp.append(f"IPA: {Path(p).name} ({mb:.1f} MB)")
         try:
             with zipfile.ZipFile(p) as zf:
                 for n in zf.namelist():
-                    if n.endswith("Info.plist") and n.count("/")==2:
+                    if n.endswith("Info.plist") and n.count("/") == 2:
                         info = plistlib.load(zf.open(n))
-                        bid = info.get("CFBundleIdentifier","?")
-                        bn = info.get("CFBundleDisplayName", info.get("CFBundleName","?"))
-                        self.step1.set_status(f"{bn} ({bid})", C["text"])
+                        bid = info.get("CFBundleIdentifier", "?")
+                        bn = info.get("CFBundleDisplayName", info.get("CFBundleName", "?"))
+                        self.step1.set_status(f"{bn} · {bid}", C["text"])
                         self.logp.append(f"  Bundle: {bid}")
                         break
         except Exception as e:
             log.debug(f"Could not read IPA metadata: {e}")
 
-    # step 2 — signing
+    # -- step 2: signing --
     def _s2(self):
-        self.step2 = StepCard(self.scroll, 2, "Signing Certificate"); self.step2.pack(fill="x", pady=(0,8))
-        self.p12_fp = FilePicker(self.step2.content, "Certificate (.p12)", [("P12","*.p12"),("PFX","*.pfx"),("All","*.*")])
-        self.p12_fp.pack(fill="x", pady=(4,6))
-        r = ctk.CTkFrame(self.step2.content, fg_color="transparent"); r.pack(fill="x", pady=(0,6))
-        ctk.CTkLabel(r, text="Password", font=("Segoe UI",12,"bold"), text_color=C["text"], width=140).pack(side="left", padx=(0,8))
-        self.pw = ctk.CTkEntry(r, show="•", font=("JetBrains Mono",12), fg_color=C["input"],
-                               border_color=C["border"], text_color=C["text"], height=32, placeholder_text="leave blank if none")
-        self.pw.pack(side="left", fill="x", expand=True, padx=(0,6))
-        self._pw_visible = False
-        self.pw_toggle = ctk.CTkButton(r, text="Show", width=60, height=32, font=("Segoe UI",11),
-                                       fg_color=C["input"], hover_color=C["card_h"], border_width=1,
-                                       border_color=C["border"], text_color=C["dim"], command=self._toggle_pw)
+        self.step2 = StepCard(self.scroll, 2, "Sign the app",
+                              "Use your Apple certificate and provisioning profile")
+        self.step2.pack(fill="x")
+
+        self.p12_fp = FilePicker(self.step2.content, "Certificate (.p12)",
+                                 [("P12", "*.p12"), ("PFX", "*.pfx"), ("All files", "*.*")])
+        self.p12_fp.pack(fill="x", pady=(0, 8))
+
+        row = ctk.CTkFrame(self.step2.content, fg_color="transparent")
+        row.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(row, text="Password", font=(F_UI, 11, "bold"), text_color=C["dim"],
+                     width=128, anchor="w").pack(side="left", padx=(14, 8))
+        self.pw = ctk.CTkEntry(row, show="•", font=(F_MONO, 12), fg_color=C["input"],
+                               border_color=C["border"], text_color=C["text"], height=34,
+                               corner_radius=8, placeholder_text="leave blank if none")
+        self.pw.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.pw_toggle = _ghost_button(row, "Show", self._toggle_pw, height=34,
+                                       font_size=11, width=60)
         self.pw_toggle.pack(side="right")
-        self.prov_fp = FilePicker(self.step2.content, "Provisioning Profile", [("Prov","*.mobileprovision"),("All","*.*")])
-        self.prov_fp.pack(fill="x", pady=(0,6))
-        r2 = ctk.CTkFrame(self.step2.content, fg_color="transparent"); r2.pack(fill="x", pady=(0,6))
-        ctk.CTkLabel(r2, text="Bundle ID (optional)", font=("Segoe UI",12,"bold"), text_color=C["text"], width=140).pack(side="left", padx=(0,8))
-        self.bid = ctk.CTkEntry(r2, font=("JetBrains Mono",12), fg_color=C["input"], border_color=C["border"],
-                                text_color=C["text"], height=32, placeholder_text="com.example.app (leave blank to keep)")
+
+        self.prov_fp = FilePicker(self.step2.content, "Provisioning profile",
+                                  [("Provisioning", "*.mobileprovision"), ("All files", "*.*")])
+        self.prov_fp.pack(fill="x", pady=(0, 8))
+
+        row2 = ctk.CTkFrame(self.step2.content, fg_color="transparent")
+        row2.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(row2, text="Bundle ID", font=(F_UI, 11, "bold"), text_color=C["dim"],
+                     width=128, anchor="w").pack(side="left", padx=(14, 8))
+        self.bid = ctk.CTkEntry(row2, font=(F_MONO, 12), fg_color=C["input"],
+                                border_color=C["border"], text_color=C["text"], height=34,
+                                corner_radius=8, placeholder_text="com.example.app (optional)")
         self.bid.pack(side="left", fill="x", expand=True)
-        self.sign_btn = ctk.CTkButton(self.step2.content, text="Sign IPA", height=40, font=("Segoe UI",14,"bold"),
-                                      fg_color=C["accent"], hover_color=C["accent_h"], text_color="white",
-                                      corner_radius=8, command=self._sign)
-        self.sign_btn.pack(fill="x", pady=(8,0))
 
-    # step 3 — connect
+        self.sign_btn = _primary_button(self.step2.content, "Sign IPA", self._sign, height=42)
+        self.sign_btn.pack(fill="x")
+
+    # -- step 3: connect --
     def _s3(self):
-        self.step3 = StepCard(self.scroll, 3, "Connect Apple TV"); self.step3.pack(fill="x", pady=(0,8))
-        ctk.CTkLabel(self.step3.content,
-                     text="Pair every session (Scan → Pair → Tunnel). Apple TV: Settings → Remotes and Devices → Remote App and Devices",
-                     font=("Segoe UI",11), text_color=C["dim"], justify="left", anchor="w", wraplength=650).pack(fill="x", pady=(4,8))
+        self.step3 = StepCard(self.scroll, 3, "Connect Apple TV",
+                              "Scan, pair with the PIN and open the tunnel")
+        self.step3.pack(fill="x")
 
-        # device dropdown
-        sel_row = ctk.CTkFrame(self.step3.content, fg_color="transparent"); sel_row.pack(fill="x", pady=(0,8))
-        ctk.CTkLabel(sel_row, text="Device", font=("Segoe UI",12,"bold"), text_color=C["text"],
-                     width=60).pack(side="left", padx=(0,8))
+        ctk.CTkLabel(self.step3.content,
+                     text="Pair every session. On Apple TV: Settings → Remotes and Devices → "
+                          "Remote App and Devices.",
+                     font=(F_UI, 10), text_color=C["muted"], anchor="w",
+                     justify="left", wraplength=620).pack(fill="x", pady=(0, 10))
+
+        sel_row = ctk.CTkFrame(self.step3.content, fg_color="transparent")
+        sel_row.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(sel_row, text="Device", font=(F_UI, 11, "bold"), text_color=C["dim"],
+                     width=70, anchor="w").pack(side="left", padx=(2, 8))
         self.dev_dropdown = ctk.CTkOptionMenu(
             sel_row, values=["No devices — click Scan"],
-            font=("JetBrains Mono", 11), fg_color=C["input"], button_color=C["accent"],
-            button_hover_color=C["accent_h"], dropdown_fg_color=C["card"],
-            dropdown_hover_color=C["card_h"], text_color=C["text"],
+            font=(F_MONO, 11), fg_color=C["input"], button_color=C["accent"],
+            button_hover_color=C["accent_h"], dropdown_fg_color=C["surface"],
+            dropdown_hover_color=C["surface_alt"], text_color=C["text"],
             dropdown_text_color=C["text"], corner_radius=8, height=34,
             command=self._on_device_selected,
         )
         self.dev_dropdown.pack(side="left", fill="x", expand=True)
 
-        # buttons
-        br = ctk.CTkFrame(self.step3.content, fg_color="transparent"); br.pack(fill="x", pady=(0,4))
-        bkw = dict(height=36, font=("Segoe UI",12,"bold"), fg_color=C["input"], hover_color=C["card_h"],
-                   border_width=1, border_color=C["border"], text_color=C["text"])
-        self.scan_b = ctk.CTkButton(br, text="1. Scan", width=130, command=self._scan, **bkw); self.scan_b.pack(side="left", padx=(0,6))
-        self.pair_b = ctk.CTkButton(br, text="2. Pair", width=130, command=self._pair, **bkw); self.pair_b.pack(side="left", padx=(0,6))
-        self.tun_b = ctk.CTkButton(br, text="3. Start Tunnel", width=160, command=self._tunnel, **bkw); self.tun_b.pack(side="left")
+        buttons = ctk.CTkFrame(self.step3.content, fg_color="transparent")
+        buttons.pack(fill="x")
+        self.scan_b = _ghost_button(buttons, "1. Scan", self._scan, width=120)
+        self.scan_b.pack(side="left", padx=(0, 6))
+        self.pair_b = _ghost_button(buttons, "2. Pair", self._pair, width=120)
+        self.pair_b.pack(side="left", padx=(0, 6))
+        self.tun_b = _primary_button(buttons, "3. Start Tunnel", self._tunnel,
+                                     height=34, font_size=12, width=170)
+        self.tun_b.pack(side="left", fill="x", expand=True)
 
-    # step 4 — install
+    # -- step 4: install --
     def _s4(self):
-        self.step4 = StepCard(self.scroll, 4, "Install to Apple TV"); self.step4.pack(fill="x", pady=(0,8))
-        self.inst_btn = ctk.CTkButton(self.step4.content, text="Install App", height=48, font=("Segoe UI",16,"bold"),
-                                      fg_color=C["accent"], hover_color=C["accent_h"], text_color="white",
-                                      corner_radius=8, command=self._install)
-        self.inst_btn.pack(fill="x", pady=(8,4))
-        self.prog = ctk.CTkProgressBar(self.step4.content, fg_color=C["bg"], progress_color=C["accent"], height=6, corner_radius=3)
-        self.prog.pack(fill="x", pady=(4,0)); self.prog.set(0)
+        self.step4 = StepCard(self.scroll, 4, "Install to Apple TV",
+                              "Send the signed app over the tunnel")
+        self.step4.pack(fill="x")
+        self.inst_btn = _primary_button(self.step4.content, "Install App",
+                                        self._install, height=46, font_size=15)
+        self.inst_btn.pack(fill="x")
 
+    # -- environment check --
     def _check(self):
         s = self.app_state
-        if not s.zsign_path: self.logp.append("zsign not found — place zsign.exe in app folder", "warning")
-        else: self.logp.append(f"zsign: {s.zsign_path}")
+        if s.zsign_path:
+            self.chip_zsign.set("ok")
+            self.logp.append(f"zsign: {s.zsign_path}")
+        else:
+            self.chip_zsign.set("err", "zsign missing")
+            self.logp.append("zsign not found — place zsign.exe next to ATVLoader.exe", "warning")
+
         if importlib.util.find_spec("pymobiledevice3"):
+            self.chip_pmd.set("ok")
             self.logp.append("pymobiledevice3 OK")
         else:
+            self.chip_pmd.set("err", "pymobiledevice3 missing")
             self.logp.append("pymobiledevice3 missing — run SETUP_DEPS.bat", "error")
+
         if importlib.util.find_spec("zeroconf"):
             self.logp.append("zeroconf OK")
         else:
             self.logp.append("zeroconf missing", "warning")
+
         self.logp.append(f"Platform: {platform.system()}")
         if is_admin():
+            self.chip_admin.set("ok")
             self.logp.append("Running as Administrator ✓", "success")
         else:
+            self.chip_admin.set("err", "not admin")
             self.logp.append("NOT running as admin — tunnel step will fail! Restart as admin.", "warning")
         self.logp.append("Pair every session: Scan → Pair → Tunnel → Install.")
-        self.logp.append("Everything runs locally — no external servers.")
 
-    def _t(self, fn, *a): threading.Thread(target=fn, args=a, daemon=True).start()
-    def _l(self, m, lv="info"): self.after(0, lambda: self.logp.append(m, lv))
+    def _refresh_actions(self):
+        s = self.app_state
+        dev = s.selected_device
+        self.pair_b.configure(state="normal" if dev else "disabled")
+        if s.rsd_address and s.rsd_port:
+            self.tun_b.configure(state="normal")
+        else:
+            self.tun_b.configure(
+                state="normal" if dev else "disabled",
+                fg_color=C["accent"] if dev else C["accent_soft"],
+                text_color_disabled=C["dim"],
+            )
+        ready = bool(s.signed_ipa_path and s.rsd_address and s.rsd_port)
+        self.inst_btn.configure(
+            state="normal" if ready else "disabled",
+            fg_color=C["accent"] if ready else C["accent_soft"],
+            text_color_disabled=C["dim"],
+        )
+
+    def _set_busy(self, busy):
+        self._busy = busy
+        if busy:
+            self.prog.configure(mode="indeterminate")
+            self.prog.start()
+        else:
+            self.prog.stop()
+            self.prog.configure(mode="determinate")
+            self.prog.set(0)
+
+    def _t(self, fn, *a):
+        threading.Thread(target=fn, args=a, daemon=True).start()
+
+    def _l(self, m, lv="info"):
+        self.after(0, lambda: self.logp.append(m, lv))
 
     def _ask_pin(self):
         """Show the PIN dialog on the UI thread and block the worker until answered."""
@@ -845,34 +1164,50 @@ class ATVLoaderApp(ctk.CTk):
 
     def _toggle_pw(self):
         self._pw_visible = not self._pw_visible
-        if self._pw_visible:
-            self.pw.configure(show="")
-            self.pw_toggle.configure(text="Hide")
-        else:
-            self.pw.configure(show="•")
-            self.pw_toggle.configure(text="Show")
+        self.pw.configure(show="" if self._pw_visible else "•")
+        self.pw_toggle.configure(text="Hide" if self._pw_visible else "Show")
 
     # ── sign ──
     def _sign(self):
         s = self.app_state
         ipa, p12, pw, prov = s.ipa_path, self.p12_fp.get_path(), self.pw.get(), self.prov_fp.get_path()
         bid = self.bid.get().strip() or None
-        if not ipa: return messagebox.showwarning("Missing", "Select an IPA first")
-        if not p12: return messagebox.showwarning("Missing", "Select a .p12 certificate")
-        if not prov: return messagebox.showwarning("Missing", "Select a provisioning profile")
-        if not s.zsign_path: return messagebox.showerror("Missing", "zsign.exe not found")
+        if not ipa:
+            return messagebox.showwarning("Missing", "Select an IPA first")
+        if not p12:
+            return messagebox.showwarning("Missing", "Select a .p12 certificate")
+        if not prov:
+            return messagebox.showwarning("Missing", "Select a provisioning profile")
+        if not s.zsign_path:
+            return messagebox.showerror("Missing", "zsign.exe not found")
+
         out = os.path.join(s.output_dir, f"signed_{Path(ipa).stem}.ipa")
-        self.sign_btn.configure(state="disabled", text="Signing..."); self.step2.reset(); self.prog.set(0.2)
+        self.sign_btn.configure(state="disabled", text="Signing...")
+        self.step2.reset()
+        self.step2.set_status("Signing...", C["warn"])
+        self._set_busy(True)
+
         def do():
-            self._l("Signing..."); self.after(0, lambda: self.prog.set(0.4))
-            ok, msg = sign_ipa(ipa, p12, pw, prov, out, s.zsign_path, bundle_id=bid, progress_callback=self._l)
-            self.after(0, lambda: self.prog.set(1.0 if ok else 0))
-            if ok:
-                s.signed_ipa_path = out; self._l(f"Signed: {out}", "success")
-                self.after(0, lambda: (self.step2.mark_ok(), self.step2.set_status("Signed ✓", C["ok"])))
-            else:
-                self._l(f"Failed: {msg}", "error"); self.after(0, self.step2.mark_err)
-            self.after(0, lambda: self.sign_btn.configure(state="normal", text="Sign IPA"))
+            self._l("Signing...")
+            ok, msg = sign_ipa(ipa, p12, pw, prov, out, s.zsign_path,
+                               bundle_id=bid, progress_callback=self._l)
+
+            def finish():
+                self._set_busy(False)
+                self.sign_btn.configure(state="normal", text="Sign IPA")
+                if ok:
+                    s.signed_ipa_path = out
+                    self.step2.mark_ok()
+                    self.step2.set_status("Signed ✓", C["ok"])
+                    self._l(f"Signed: {out}", "success")
+                else:
+                    self.step2.mark_err()
+                    self.step2.set_status("Failed", C["err"])
+                    self._l(f"Failed: {msg}", "error")
+                self._refresh_actions()
+
+            self.after(0, finish)
+
         self._t(do)
 
     # ── device selected ──
@@ -883,14 +1218,21 @@ class ATVLoaderApp(ctk.CTk):
                 self.app_state.selected_device = d
                 self._l(f"Selected: {d.name} at {d.address}:{d.port}")
                 break
+        self._refresh_actions()
 
     # ── scan ──
     def _scan(self):
-        self.scan_b.configure(state="disabled", text="Scanning..."); self.step3.reset()
+        self.scan_b.configure(state="disabled", text="Scanning...")
+        self.pair_b.configure(text="2. Pair", border_color=C["border"], text_color=C["text"])
+        self.step3.reset()
+        self.step3.set_status("Scanning...", C["warn"])
+        self._set_busy(True)
+
         def do():
             self._l("Scanning...")
             devs = discover_apple_tvs(timeout=8.0, progress_callback=self._l)
             self.app_state.discovered_devices = devs
+
             def up():
                 if devs:
                     labels = [f"{d.name}  ({d.address})" for d in devs]
@@ -904,38 +1246,60 @@ class ATVLoaderApp(ctk.CTk):
                     self.app_state.selected_device = None
                     self.step3.set_status("No devices", C["warn"])
                 self.scan_b.configure(state="normal", text="1. Scan")
+                self._set_busy(False)
+                self._refresh_actions()
+
             self.after(0, up)
+
         self._t(do)
 
     # ── pair ──
     def _pair(self):
         dev = self.app_state.selected_device
-        if not dev: return messagebox.showwarning("No device", "Scan for devices first")
+        if not dev:
+            return messagebox.showwarning("No device", "Scan for devices first")
         self.pair_b.configure(state="disabled", text="Pairing...")
+        self.step3.set_status("Pairing...", C["warn"])
+        self._set_busy(True)
 
         def do():
             self._l(f"Pairing with {dev.name}...")
             ok, msg = pair_device(dev, pin_callback=self._ask_pin, progress_callback=self._l)
-            if ok:
-                self._l(msg, "success"); dev.paired = True
-                self.after(0, lambda: self.pair_b.configure(state="normal", text="Paired ✓", fg_color=C["ok"]))
-            else:
-                self._l(msg, "error")
-                self.after(0, lambda: self.pair_b.configure(state="normal", text="2. Pair"))
+
+            def finish():
+                self._set_busy(False)
+                if ok:
+                    dev.paired = True
+                    self.pair_b.configure(text="Paired ✓", border_color=C["ok"], text_color=C["ok"])
+                    self.step3.set_status("Paired", C["ok"])
+                    self._l(msg, "success")
+                else:
+                    self.pair_b.configure(text="2. Pair", border_color=C["border"],
+                                          text_color=C["text"])
+                    self.step3.set_status("Pairing failed", C["err"])
+                    self._l(msg, "error")
+                self._refresh_actions()
+
+            self.after(0, finish)
+
         self._t(do)
 
     # ── tunnel ──
     def _tunnel(self):
         if not is_admin():
-            messagebox.showwarning("Admin Required",
+            messagebox.showwarning(
+                "Admin Required",
                 "Tunnel requires Administrator privileges.\n\n"
                 "Close ATVLoader, right-click the .exe, and select 'Run as administrator'.")
             return
+
         self.tun_b.configure(state="disabled", text="Starting...")
+        self.step3.set_status("Connecting...", C["warn"])
+        self._set_busy(True)
         dev = self.app_state.selected_device
+
         def do():
             self._l("Starting tunnel...")
-            # pass udid to skip device selection prompt
             udid = dev.identifier if dev else None
             ok, msg, proc, addr, port = start_tunnel(udid=udid, progress_callback=self._l)
 
@@ -950,7 +1314,8 @@ class ATVLoaderApp(ctk.CTk):
                     if ok_pair:
                         dev.paired = True
                         self._l(f"{msg_pair} Retrying tunnel...", "success")
-                        ok, msg, proc, addr, port = start_tunnel(udid=udid, progress_callback=self._l)
+                        ok, msg, proc, addr, port = start_tunnel(udid=udid,
+                                                                 progress_callback=self._l)
                     else:
                         msg = f"Re-pairing failed: {msg_pair}"
                 else:
@@ -959,16 +1324,25 @@ class ATVLoaderApp(ctk.CTk):
                             "Scan and Pair again, then Start Tunnel.", "warning")
                     msg = "No device selected for automatic re-pairing"
 
-            if ok:
-                self.app_state.tunnel_proc = proc
-                self.app_state.rsd_address = addr
-                self.app_state.rsd_port = port
-                self._l(msg, "success")
-                self.after(0, lambda: (self.step3.mark_ok(),
-                                       self.tun_b.configure(state="normal", text="Tunnel Active ✓", fg_color=C["ok"])))
-            else:
-                self._l(msg, "error")
-                self.after(0, lambda: self.tun_b.configure(state="normal", text="3. Start Tunnel"))
+            def finish():
+                self._set_busy(False)
+                if ok:
+                    self.app_state.tunnel_proc = proc
+                    self.app_state.rsd_address = addr
+                    self.app_state.rsd_port = port
+                    self.step3.mark_ok()
+                    self.step3.set_status("Connected", C["ok"])
+                    self.tun_b.configure(text="Tunnel Active ✓", fg_color=C["ok"],
+                                         hover_color=C["ok"], text_color="#04110d")
+                    self._l(msg, "success")
+                else:
+                    self.step3.set_status("Tunnel failed", C["err"])
+                    self.tun_b.configure(text="3. Start Tunnel")
+                    self._l(msg, "error")
+                self._refresh_actions()
+
+            self.after(0, finish)
+
         self._t(do)
 
     # ── install ──
@@ -979,25 +1353,40 @@ class ATVLoaderApp(ctk.CTk):
         if not s.rsd_address or not s.rsd_port:
             return messagebox.showwarning("No tunnel", "Start a tunnel first (Step 3)")
 
-        self.inst_btn.configure(state="disabled", text="Installing..."); self.step4.reset(); self.prog.set(0.1)
+        self.inst_btn.configure(state="disabled", text="Installing...")
+        self.step4.reset()
+        self.step4.set_status("Installing...", C["warn"])
+        self._set_busy(True)
+
         def do():
-            self._l("Installing to Apple TV..."); self.after(0, lambda: self.prog.set(0.3))
-            ok, msg = install_ipa(s.signed_ipa_path, s.rsd_address, s.rsd_port, progress_callback=self._l)
-            self.after(0, lambda: self.prog.set(1.0 if ok else 0))
-            if ok:
-                self._l(msg, "success"); self._l("Check your Apple TV!", "success")
-                self.after(0, lambda: (self.step4.mark_ok(), self.step4.set_status("Installed ✓", C["ok"])))
-            else:
-                self._l(msg, "error"); self.after(0, self.step4.mark_err)
-            self.after(0, lambda: self.inst_btn.configure(state="normal", text="Install App"))
+            self._l("Installing to Apple TV...")
+            ok, msg = install_ipa(s.signed_ipa_path, s.rsd_address, s.rsd_port,
+                                  progress_callback=self._l)
+
+            def finish():
+                self._set_busy(False)
+                self.inst_btn.configure(state="normal", text="Install App")
+                if ok:
+                    self.step4.mark_ok()
+                    self.step4.set_status("Installed ✓", C["ok"])
+                    self._l(msg, "success")
+                    self._l("Check your Apple TV!", "success")
+                else:
+                    self.step4.mark_err()
+                    self.step4.set_status("Failed", C["err"])
+                    self._l(msg, "error")
+                self._refresh_actions()
+
+            self.after(0, finish)
+
         self._t(do)
 
     def destroy(self):
-        # clean up tunnel on exit
         _terminate_process(self.app_state.tunnel_proc)
         if _bg_loop and _bg_loop.is_running():
             _bg_loop.call_soon_threadsafe(_bg_loop.stop)
         super().destroy()
+
 
 if __name__ == "__main__":
     ATVLoaderApp().mainloop()
