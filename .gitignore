@@ -26,6 +26,7 @@ logs/
 
 # External signing binary (download separately, see README)
 /zsign.exe
+/zsign
 /bin/
 
 # OS / IDE
