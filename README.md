@@ -16,6 +16,7 @@ Instala apps de tvOS en tu Apple TV desde Windows. **Sin Mac, sin Xcode.**
 ## Características
 
 - Interfaz de escritorio en dos columnas (pasos y registro siempre a la vista), con estado de dependencias (`zsign`, `pymobiledevice3`, admin) y progreso visible.
+- **Interfaz en tu idioma**: se muestra en español si Windows está en español y en inglés para el resto de idiomas. Puedes forzarlo con `ATVLOADER_LANG=es` o `ATVLOADER_LANG=en`.
 - Firma de IPAs con [zsign](https://github.com/zhlynn/zsign).
 - Descubre tu Apple TV por Bonjour y la empareja con el PIN que aparece en pantalla.
 - Abre el túnel con `pymobiledevice3` e instala la app firmada.
@@ -60,13 +61,13 @@ Sin una cuenta de Apple Developer de pago (o un servicio de firma equivalente) n
 1. **Ejecuta ATVLoader.exe como Administrador** (clic derecho → Ejecutar como administrador)
    - ⚠️ El modo administrador es **obligatorio** para el paso del túnel — si no, fallará
 2. **Selecciona la IPA** — elige el archivo de la app de tvOS
-3. **Firma** — carga tu certificado .p12 y el perfil de aprovisionamiento, escribe la contraseña si tiene, y pulsa Sign
+3. **Firma** — carga tu certificado .p12 y el perfil de aprovisionamiento, escribe la contraseña si tiene, y pulsa **Firmar IPA**
 4. **Conecta el Apple TV:**
-   - Pulsa **Scan** para buscar tu Apple TV en la red
+   - Pulsa **Escanear** para buscar tu Apple TV en la red
    - Selecciónala en el desplegable
-   - Pulsa **Pair** — **hay que emparejar en cada sesión** (introduce el PIN de 6 dígitos que aparece en la TV). Reemparejar sobrescribe el anterior, no crea duplicados
-   - Pulsa **Start Tunnel** (requiere administrador) — reintenta automáticamente hasta 3 veces si falla
-5. **Instala** — envía la app firmada a tu Apple TV
+   - Pulsa **Emparejar** — **hay que emparejar en cada sesión** (introduce el PIN de 6 dígitos que aparece en la TV). Reemparejar sobrescribe el anterior, no crea duplicados
+   - Pulsa **Iniciar túnel** (requiere administrador) — reintenta automáticamente hasta 3 veces si falla
+5. **Instala** — pulsa **Instalar app** para enviar la app firmada a tu Apple TV
 
 ## Solución de problemas
 
@@ -115,7 +116,7 @@ Si algo falla, revisa el archivo de log para más detalles:
 
 ## Notas
 
-- **Empareja en cada sesión** — la conexión con el Apple TV no es persistente. Cada vez que abras ATVLoader: Scan → Pair → Tunnel → Install. Reemparejar solo sobrescribe el anterior, no causa problemas
+- **Empareja en cada sesión** — la conexión con el Apple TV no es persistente. Cada vez que abras ATVLoader: Escanear → Emparejar → Iniciar túnel → Instalar app. Reemparejar solo sobrescribe el anterior, no causa problemas
 - El túnel tiene reintento automático (hasta 3 intentos) — si falla, mata los procesos obsoletos y lo vuelve a intentar
 - Todo se ejecuta en local — no se envían datos a servidores externos
 - Las IPAs firmadas se guardan en `~/ATVLoader/` por defecto

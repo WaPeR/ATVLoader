@@ -28,6 +28,204 @@ from tkinter import filedialog, font as tkfont, messagebox
 __version__ = "1.3"
 
 
+# -- localization --
+def _detect_language():
+    """Spanish when the OS UI language is Spanish, English otherwise."""
+    override = os.environ.get("ATVLOADER_LANG", "").strip().lower()
+    if override:
+        return "es" if override.startswith("es") else "en"
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+            langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            if (langid & 0x3FF) == 0x0A:  # LANG_SPANISH
+                return "es"
+            return "en"
+        except Exception:
+            pass
+    try:
+        import locale
+        name = locale.getlocale()[0] or ""
+    except Exception:
+        name = ""
+    if not name:
+        name = os.environ.get("LANG") or os.environ.get("LC_ALL") or ""
+    return "es" if str(name).lower().startswith("es") else "en"
+
+
+LANG = _detect_language()
+
+_ES = {
+    # dependency labels / errors
+    "Certificate": "Certificado",
+    "Profile": "Perfil",
+    "{label} not found: {path}": "{label} no encontrado: {path}",
+    "Signing IPA with zsign...": "Firmando la IPA con zsign...",
+    "Signed ({size:.1f} MB)": "Firmada ({size:.1f} MB)",
+    "zsign failed: {detail}": "zsign falló: {detail}",
+    "zsign error: {error}": "error de zsign: {error}",
+    # discovery / pairing
+    "Scanning network for Apple TVs...": "Buscando Apple TV en la red...",
+    "Discovery error: {error}": "Error de búsqueda: {error}",
+    "Found {count} device(s)": "{count} dispositivo(s) encontrado(s)",
+    "Getting fresh connection...": "Obteniendo una conexión nueva...",
+    "Fresh port: {address}:{port}": "Puerto nuevo: {address}:{port}",
+    "Pairing cancelled": "Emparejamiento cancelado",
+    "Connecting to {address}:{port}...": "Conectando a {address}:{port}...",
+    "Apple TV will show a PIN — enter it when prompted": "El Apple TV mostrará un PIN: introdúcelo cuando se pida",
+    "Paired successfully!": "¡Emparejado correctamente!",
+    "Paired!": "¡Emparejado!",
+    "Paired": "Emparejado",
+    "Pairing...": "Emparejando...",
+    "Already paired!": "¡Ya estaba emparejado!",
+    "Pairing failed: {error}": "Error al emparejar: {error}",
+    "Removed {count} outdated pairing record(s)": "Se eliminaron {count} registro(s) de emparejamiento obsoleto(s)",
+    "Pairing error: {error}": "Error de emparejamiento: {error}",
+    "✓ Paired": "✓ Emparejado",
+    "○ Not Paired": "○ Sin emparejar",
+    # tunnel
+    "Starting tunnel...": "Iniciando el túnel...",
+    "Outdated pairing record (no altIRK) detected": "Registro de emparejamiento obsoleto (sin altIRK) detectado",
+    "QUIC protocol error — will retry...": "Error de protocolo QUIC: se reintentará...",
+    "Tunnel ready: [{address}]:{port}": "Túnel listo: [{address}]:{port}",
+    "Tunnel active": "Túnel activo",
+    "Tunnel timed out (60s) — make sure you run as admin and the Apple TV is paired": "El túnel agotó el tiempo (60 s): ejecuta como administrador y comprueba que el Apple TV esté emparejado",
+    "Tunnel exited (code {code}){detail}": "El túnel terminó (código {code}){detail}",
+    "Tunnel closed unexpectedly": "El túnel se cerró inesperadamente",
+    "Tunnel error: {error}": "Error del túnel: {error}",
+    "Retry {attempt}/{total} — killing stale processes and waiting...": "Reintento {attempt}/{total}: cerrando procesos obsoletos y esperando...",
+    "Attempt {attempt}/{total}...": "Intento {attempt}/{total}...",
+    "Attempt {attempt} failed: {message}": "Intento {attempt} fallido: {message}",
+    "Tunnel failed after {count} attempts. Re-pair your Apple TV and try again.": "El túnel falló tras {count} intentos. Vuelve a emparejar el Apple TV e inténtalo de nuevo.",
+    # install
+    "IPA not found: {path}": "IPA no encontrada: {path}",
+    "Installing IPA to Apple TV...": "Instalando la IPA en el Apple TV...",
+    "Installation complete!": "¡Instalación completada!",
+    "App installed!": "¡App instalada!",
+    "Error: {line}": "Error: {line}",
+    "Install timed out (10 min) — check the Apple TV and try again": "La instalación agotó el tiempo (10 min): revisa el Apple TV e inténtalo de nuevo",
+    "Install failed (exit {code}){detail}": "La instalación falló (código {code}){detail}",
+    "Install failed: {error}": "Error de instalación: {error}",
+    # pin dialog
+    "Pair Apple TV": "Emparejar Apple TV",
+    "Enter the PIN from your Apple TV": "Introduce el PIN de tu Apple TV",
+    "A 6-digit code is shown on your TV screen": "En la pantalla del televisor aparecerá un código de 6 dígitos",
+    "Cancel": "Cancelar",
+    "Pair": "Emparejar",
+    # generic widgets
+    "ACTIVITY": "ACTIVIDAD",
+    "Clear": "Limpiar",
+    "No file selected": "Ningún archivo seleccionado",
+    "Browse": "Examinar",
+    "All files": "Todos los archivos",
+    "GOOD TO KNOW": "CONSEJOS",
+    "Signed apps go to ~/ATVLoader": "Las apps firmadas van a ~/ATVLoader",
+    "Pair again every session": "Empareja de nuevo en cada sesión",
+    "Run as administrator for the tunnel": "Ejecuta como administrador para el túnel",
+    "Everything stays local": "Todo se queda en local",
+    "WAITING": "EN ESPERA",
+    # header / columns
+    "Sideload tvOS apps from Windows — no Mac, no Xcode": "Instala apps de tvOS desde Windows: sin Mac, sin Xcode",
+    "PREPARE THE APP": "PREPARA LA APP",
+    "SEND IT TO YOUR APPLE TV": "ENVÍALA A TU APPLE TV",
+    # step 1
+    "Select IPA": "Selecciona la IPA",
+    "Pick the tvOS app you want to install": "Elige la app de tvOS que quieres instalar",
+    "IPA file": "Archivo IPA",
+    # step 2
+    "Sign the app": "Firma la app",
+    "Use your Apple certificate and provisioning profile": "Usa tu certificado de Apple y tu perfil de aprovisionamiento",
+    "Certificate (.p12)": "Certificado (.p12)",
+    "Password": "Contraseña",
+    "leave blank if none": "déjala vacía si no tiene",
+    "Show": "Mostrar",
+    "Hide": "Ocultar",
+    "Provisioning profile": "Perfil de aprovisionamiento",
+    "Bundle ID": "ID del bundle",
+    "com.example.app (optional)": "com.example.app (opcional)",
+    "Provisioning": "Aprovisionamiento",
+    "Sign IPA": "Firmar IPA",
+    # step 3
+    "Connect Apple TV": "Conecta el Apple TV",
+    "Scan, pair with the PIN and open the tunnel": "Busca, empareja con el PIN y abre el túnel",
+    "Pair every session. On Apple TV: Settings → Remotes and Devices → Remote App and Devices.": "Empareja en cada sesión. En el Apple TV: Ajustes → Mandos y dispositivos → App y dispositivos remotos.",
+    "Device": "Dispositivo",
+    "No devices — click Scan": "Sin dispositivos: pulsa Escanear",
+    "1. Scan": "1. Escanear",
+    "2. Pair": "2. Emparejar",
+    "3. Start Tunnel": "3. Iniciar túnel",
+    # step 4
+    "Install to Apple TV": "Instala en el Apple TV",
+    "Send the signed app over the tunnel": "Envía la app firmada por el túnel",
+    "Install App": "Instalar app",
+    # environment check / activity log
+    "zsign missing": "falta zsign",
+    "zsign not found — place zsign.exe next to ATVLoader.exe": "No se encontró zsign: coloca zsign.exe junto a ATVLoader.exe",
+    "pymobiledevice3 missing": "falta pymobiledevice3",
+    "pymobiledevice3 missing — run SETUP_DEPS.bat": "Falta pymobiledevice3: ejecuta SETUP_DEPS.bat",
+    "zeroconf missing": "falta zeroconf",
+    "Platform: {platform}": "Plataforma: {platform}",
+    "Running as Administrator ✓": "Ejecutando como administrador ✓",
+    "not admin": "sin admin",
+    "NOT running as admin — tunnel step will fail! Restart as admin.": "NO se está ejecutando como administrador: ¡el túnel fallará! Reinicia como administrador.",
+    "Pair every session: Scan → Pair → Tunnel → Install.": "Empareja en cada sesión: Escanear → Emparejar → Túnel → Instalar.",
+    "IPA: {name} ({size:.1f} MB)": "IPA: {name} ({size:.1f} MB)",
+    "  Bundle: {bundle}": "  Bundle: {bundle}",
+    "Selected: {name} at {address}:{port}": "Seleccionado: {name} en {address}:{port}",
+    # action states
+    "Signing...": "Firmando...",
+    "Signed ✓": "Firmada ✓",
+    "Failed": "Falló",
+    "Scanning...": "Buscando...",
+    "{count} found": "{count} encontrado(s)",
+    "No devices": "Sin dispositivos",
+    "No devices found": "No se encontraron dispositivos",
+    "Paired ✓": "Emparejado ✓",
+    "Pairing failed": "Error al emparejar",
+    "Connecting...": "Conectando...",
+    "Connected": "Conectado",
+    "Tunnel failed": "Error del túnel",
+    "Tunnel Active ✓": "Túnel activo ✓",
+    "Starting...": "Iniciando...",
+    "Installing...": "Instalando...",
+    "Installed ✓": "Instalada ✓",
+    "Signed: {path}": "Firmada: {path}",
+    "Failed: {message}": "Falló: {message}",
+    "Pairing with {name}...": "Emparejando con {name}...",
+    "Outdated pairing record found — repairing automatically...": "Registro de emparejamiento obsoleto: reparando automáticamente...",
+    "Your Apple TV will show a PIN. Enter it to re-pair.": "El Apple TV mostrará un PIN. Introdúcelo para volver a emparejar.",
+    "{message} Retrying tunnel...": "{message} Reintentando el túnel...",
+    "Removed {count} outdated pairing record(s). Scan and Pair again, then Start Tunnel.": "Se eliminaron {count} registro(s) obsoleto(s). Vuelve a Escanear y Emparejar, luego inicia el túnel.",
+    "No device selected for automatic re-pairing": "No hay dispositivo seleccionado para reemparejar automáticamente",
+    "Installing to Apple TV...": "Instalando en el Apple TV...",
+    "Check your Apple TV!": "¡Mira tu Apple TV!",
+    # dialogs
+    "Missing": "Falta",
+    "Select an IPA first": "Selecciona primero una IPA",
+    "Select a .p12 certificate": "Selecciona un certificado .p12",
+    "Select a provisioning profile": "Selecciona un perfil de aprovisionamiento",
+    "zsign.exe not found": "No se encontró zsign.exe",
+    "No device": "Sin dispositivo",
+    "Scan for devices first": "Busca dispositivos primero",
+    "Admin Required": "Se requieren permisos de administrador",
+    "Tunnel requires Administrator privileges.\n\nClose ATVLoader, right-click the .exe, and select 'Run as administrator'.": "El túnel requiere permisos de administrador.\n\nCierra ATVLoader, haz clic derecho en el .exe y elige «Ejecutar como administrador».",
+    "No tunnel": "Sin túnel",
+    "Sign an IPA first (Step 2)": "Firma primero una IPA (paso 2)",
+    "Start a tunnel first (Step 3)": "Inicia primero un túnel (paso 3)",
+}
+
+
+def tr(text, **values):
+    """Return a UI string in the active language (Spanish only when needed)."""
+    out = _ES.get(text, text) if LANG == "es" else text
+    if values:
+        try:
+            return out.format(**values)
+        except (KeyError, IndexError):
+            return out
+    return out
+
+
 def _setup_logging():
     """Log to the console and to a rotating file for post-mortem debugging."""
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -165,6 +363,13 @@ def _is_port(token):
 STALE_PAIRING = "stale-pairing-record"
 
 
+def _is_fatal_tunnel_error(message):
+    """True for tunnel errors that a retry cannot fix (missing/not installed)."""
+    low = str(message).lower()
+    return any(marker in low for marker in (
+        "not found", "not installed", "no encontrad", "no instalad"))
+
+
 def _pairing_records_dir():
     """Folder where pymobiledevice3 keeps its remote pairing records."""
     return Path.home() / ".pymobiledevice3"
@@ -209,7 +414,7 @@ class AppleTVDevice:
     paired: bool = False
 
     def display(self):
-        s = "✓ Paired" if self.paired else "○ Not Paired"
+        s = tr("✓ Paired") if self.paired else tr("○ Not Paired")
         return f"{self.name}  ({self.address})  [{s}]"
 
 @dataclass
@@ -256,27 +461,28 @@ def get_python():
 # -- signing (zsign) --
 def sign_ipa(ipa_path, p12_path, p12_password, provision_path, output_path, zsign_path,
              bundle_id=None, progress_callback=None):
-    for label, path in [("zsign", zsign_path), ("IPA", ipa_path), ("Certificate", p12_path), ("Profile", provision_path)]:
+    for label, path in [("zsign", zsign_path), ("IPA", ipa_path),
+                        (tr("Certificate"), p12_path), (tr("Profile"), provision_path)]:
         if not os.path.isfile(path):
-            return False, f"{label} not found: {path}"
+            return False, tr("{label} not found: {path}", label=label, path=path)
     cmd = [zsign_path, "-k", p12_path, "-p", p12_password, "-m", provision_path, "-z", "9", "-o", output_path]
     if bundle_id: cmd.extend(["-b", bundle_id])
     cmd.append(ipa_path)
-    if progress_callback: progress_callback("Signing IPA with zsign...")
+    if progress_callback: progress_callback(tr("Signing IPA with zsign..."))
     try:
         kwargs = {"capture_output": True, "text": True, "timeout": 300}
         if platform.system() == "Windows": kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         result = subprocess.run(cmd, **kwargs)
         if result.returncode == 0 and os.path.isfile(output_path):
-            return True, f"Signed ({os.path.getsize(output_path)/1048576:.1f} MB)"
-        return False, f"zsign failed: {result.stderr.strip() or result.stdout.strip()}"
+            return True, tr("Signed ({size:.1f} MB)", size=os.path.getsize(output_path)/1048576)
+        return False, tr("zsign failed: {detail}", detail=result.stderr.strip() or result.stdout.strip())
     except Exception as e:
-        return False, f"zsign error: {e}"
+        return False, tr("zsign error: {error}", error=e)
 
 # -- discovery (bonjour/zeroconf) --
 def discover_apple_tvs(timeout=8.0, progress_callback=None):
     devices = []
-    if progress_callback: progress_callback("Scanning network for Apple TVs...")
+    if progress_callback: progress_callback(tr("Scanning network for Apple TVs..."))
     try:
         from zeroconf import Zeroconf, ServiceBrowser
         found = []
@@ -308,8 +514,8 @@ def discover_apple_tvs(timeout=8.0, progress_callback=None):
             log.info(f"Found: {name} at {addr}:{info.port}")
     except Exception as e:
         log.error(f"Discovery failed: {e}")
-        if progress_callback: progress_callback(f"Discovery error: {e}")
-    if progress_callback: progress_callback(f"Found {len(devices)} device(s)")
+        if progress_callback: progress_callback(tr("Discovery error: {error}", error=e))
+    if progress_callback: progress_callback(tr("Found {count} device(s)", count=len(devices)))
     return devices
 
 # -- pairing --
@@ -318,14 +524,14 @@ async def _pair_device(ip, port, identifier, pin_callback=None, progress_callbac
     from pymobiledevice3.exceptions import RemotePairingCompletedError
 
     # rescan to get current port (apple tv changes it)
-    if progress_callback: progress_callback("Getting fresh connection...")
+    if progress_callback: progress_callback(tr("Getting fresh connection..."))
     try:
         fresh = discover_apple_tvs(timeout=5.0)
         for d in fresh:
             if d.address == ip:
                 port = d.port
                 identifier = d.identifier or identifier
-                if progress_callback: progress_callback(f"Fresh port: {ip}:{port}")
+                if progress_callback: progress_callback(tr("Fresh port: {address}:{port}", address=ip, port=port))
                 break
     except Exception as e:
         log.debug(f"Fresh port lookup failed: {e}")
@@ -337,27 +543,27 @@ async def _pair_device(ip, port, identifier, pin_callback=None, progress_callbac
         if pin_callback:
             pin = pin_callback()
             if pin: return pin
-            raise Exception("Pairing cancelled")
+            raise Exception(tr("Pairing cancelled"))
         return original_input(prompt)
     builtins.input = gui_input
 
     try:
         if progress_callback:
-            progress_callback(f"Connecting to {ip}:{port}...")
-            progress_callback("Apple TV will show a PIN — enter it when prompted")
+            progress_callback(tr("Connecting to {address}:{port}...", address=ip, port=port))
+            progress_callback(tr("Apple TV will show a PIN — enter it when prompted"))
 
         try:
             await create_core_device_service_using_remotepairing_manual_pairing(
                 identifier, ip, port, autopair=True
             )
-            if progress_callback: progress_callback("Paired successfully!")
-            return True, "Paired!"
+            if progress_callback: progress_callback(tr("Paired successfully!"))
+            return True, tr("Paired!")
         except RemotePairingCompletedError:
-            if progress_callback: progress_callback("Already paired!")
-            return True, "Already paired!"
+            if progress_callback: progress_callback(tr("Already paired!"))
+            return True, tr("Already paired!")
     except Exception as e:
         log.error(f"Pairing failed: {e}", exc_info=True)
-        return False, f"Pairing failed: {e}"
+        return False, tr("Pairing failed: {error}", error=e)
     finally:
         builtins.input = original_input
 
@@ -365,11 +571,11 @@ def pair_device(device, pin_callback=None, progress_callback=None):
     try:
         removed = clear_stale_pair_records()
         if removed and progress_callback:
-            progress_callback(f"Removed {removed} outdated pairing record(s)")
+            progress_callback(tr("Removed {count} outdated pairing record(s)", count=removed))
         return run_async(_pair_device(device.address, device.port, device.identifier,
                                       pin_callback=pin_callback, progress_callback=progress_callback), timeout=120)
     except Exception as e:
-        return False, f"Pairing error: {e}"
+        return False, tr("Pairing error: {error}", error=e)
 
 # -- tunnel (pymobiledevice3 cli) --
 def _kill_stale_tunnels():
@@ -413,7 +619,7 @@ def _start_tunnel_once(udid=None, progress_callback=None):
         cmd.extend(["--udid", udid])
 
     if progress_callback:
-        progress_callback("Starting tunnel...")
+        progress_callback(tr("Starting tunnel..."))
 
     proc = None
     try:
@@ -460,12 +666,12 @@ def _start_tunnel_once(udid=None, progress_callback=None):
                         pass
                 elif "predates altirk" in clean.lower():
                     if progress_callback:
-                        progress_callback("Outdated pairing record (no altIRK) detected")
+                        progress_callback(tr("Outdated pairing record (no altIRK) detected"))
                     _terminate_process(proc)
                     return False, STALE_PAIRING, None, None, None
                 elif "quic" in clean.lower() and "error" in clean.lower():
                     if progress_callback:
-                        progress_callback("QUIC protocol error — will retry...")
+                        progress_callback(tr("QUIC protocol error — will retry..."))
                     _terminate_process(proc)
                     return False, "QUIC protocol error", None, None, None
                 elif "tunnel created" in clean.lower():
@@ -479,62 +685,65 @@ def _start_tunnel_once(udid=None, progress_callback=None):
 
                 if rsd_address and rsd_port:
                     if progress_callback:
-                        progress_callback(f"Tunnel ready: [{rsd_address}]:{rsd_port}")
-                    return True, "Tunnel active", proc, rsd_address, rsd_port
+                        progress_callback(tr("Tunnel ready: [{address}]:{port}",
+                                             address=rsd_address, port=rsd_port))
+                    return True, tr("Tunnel active"), proc, rsd_address, rsd_port
         except TimeoutError:
-            return False, ("Tunnel timed out (60s) — make sure you run as admin "
-                           "and the Apple TV is paired"), None, None, None
+            return False, tr("Tunnel timed out (60s) — make sure you run as admin "
+                             "and the Apple TV is paired"), None, None, None
 
         code = proc.poll()
         detail = f": {' | '.join(tail[-3:])}" if tail else ""
         if code is not None:
-            return False, f"Tunnel exited (code {code}){detail}", None, None, None
+            return False, tr("Tunnel exited (code {code}){detail}", code=code, detail=detail), None, None, None
         _terminate_process(proc)
-        return False, "Tunnel closed unexpectedly", None, None, None
+        return False, tr("Tunnel closed unexpectedly"), None, None, None
 
     except Exception as e:
         _terminate_process(proc)
         log.error(f"Tunnel error: {e}", exc_info=True)
-        return False, f"Tunnel error: {e}", None, None, None
+        return False, tr("Tunnel error: {error}", error=e), None, None, None
 
 def start_tunnel(udid=None, max_retries=3, progress_callback=None):
     """Start tunnel with auto-retry. Kills stale processes and retries on failure."""
     for attempt in range(1, max_retries + 1):
         if attempt > 1:
             if progress_callback:
-                progress_callback(f"Retry {attempt}/{max_retries} — killing stale processes and waiting...")
+                progress_callback(tr("Retry {attempt}/{total} — killing stale processes and waiting...",
+                                     attempt=attempt, total=max_retries))
             _kill_stale_tunnels()
             time.sleep(3)
 
         if progress_callback:
             if attempt == 1:
-                progress_callback("Starting tunnel...")
+                progress_callback(tr("Starting tunnel..."))
             else:
-                progress_callback(f"Attempt {attempt}/{max_retries}...")
+                progress_callback(tr("Attempt {attempt}/{total}...", attempt=attempt, total=max_retries))
 
         ok, msg, proc, addr, port = _start_tunnel_once(udid=udid, progress_callback=progress_callback)
         if ok:
             return ok, msg, proc, addr, port
 
         if progress_callback:
-            progress_callback(f"Attempt {attempt} failed: {msg}")
+            progress_callback(tr("Attempt {attempt} failed: {message}", attempt=attempt, message=msg))
 
         # don't retry on errors that a retry cannot fix
-        if msg == STALE_PAIRING or "not found" in msg.lower() or "not installed" in msg.lower():
+        if msg == STALE_PAIRING or _is_fatal_tunnel_error(msg):
             return ok, msg, proc, addr, port
 
-    return False, f"Tunnel failed after {max_retries} attempts. Re-pair your Apple TV and try again.", None, None, None
+    return False, tr("Tunnel failed after {count} attempts. Re-pair your Apple TV and try again.",
+                     count=max_retries), None, None, None
 
 # -- install --
 def install_ipa(ipa_path, rsd_address, rsd_port, progress_callback=None):
     if not os.path.isfile(ipa_path):
-        return False, f"IPA not found: {ipa_path}"
+        return False, tr("IPA not found: {path}", path=ipa_path)
 
     python = get_python()
     cmd = [python, "-m", "pymobiledevice3", "apps", "install", ipa_path, "--rsd", rsd_address, str(rsd_port)]
 
     if progress_callback:
-        progress_callback("Installing IPA to Apple TV...")
+        progress_callback(tr("Installing IPA to Apple TV..."))
 
     proc = None
     last_error = ""
@@ -565,25 +774,25 @@ def install_ipa(ipa_path, rsd_address, rsd_port, progress_callback=None):
                 if ("installation succeed" in low or "installation completed" in low
                         or "install complete" in low):
                     if progress_callback:
-                        progress_callback("Installation complete!")
-                    return True, "App installed!"
+                        progress_callback(tr("Installation complete!"))
+                    return True, tr("App installed!")
                 if "error" in low or "failed" in low:
                     last_error = line
                     if progress_callback:
-                        progress_callback(f"Error: {line}")
+                        progress_callback(tr("Error: {line}", line=line))
         except TimeoutError:
-            return False, "Install timed out (10 min) — check the Apple TV and try again"
+            return False, tr("Install timed out (10 min) — check the Apple TV and try again")
 
         code = proc.wait(timeout=10)
         if code == 0:
-            return True, "App installed!"
+            return True, tr("App installed!")
         detail = f": {last_error}" if last_error else ""
-        return False, f"Install failed (exit {code}){detail}"
+        return False, tr("Install failed (exit {code}){detail}", code=code, detail=detail)
 
     except Exception as e:
         _terminate_process(proc)
         log.error(f"Install failed: {e}", exc_info=True)
-        return False, f"Install failed: {e}"
+        return False, tr("Install failed: {error}", error=e)
 
 # -- gui --
 C = {
@@ -686,7 +895,7 @@ class StatusChip(ctk.CTkFrame):
 class PinDialog(ctk.CTkToplevel):
     def __init__(self, parent):
         super().__init__(parent)
-        self.title("Pair Apple TV")
+        self.title(tr("Pair Apple TV"))
         self.configure(fg_color=C["bg"])
         self.resizable(False, False)
         self.transient(parent)
@@ -696,9 +905,9 @@ class PinDialog(ctk.CTkToplevel):
                             border_width=1, border_color=C["border"])
         card.pack(fill="both", expand=True, padx=14, pady=14)
 
-        ctk.CTkLabel(card, text="Enter the PIN from your Apple TV",
+        ctk.CTkLabel(card, text=tr("Enter the PIN from your Apple TV"),
                      font=(F_UI, 15, "bold"), text_color=C["text"]).pack(pady=(22, 2))
-        ctk.CTkLabel(card, text="A 6-digit code is shown on your TV screen",
+        ctk.CTkLabel(card, text=tr("A 6-digit code is shown on your TV screen"),
                      font=(F_UI, 11), text_color=C["dim"]).pack(pady=(0, 14))
 
         self.entry = ctk.CTkEntry(
@@ -711,9 +920,9 @@ class PinDialog(ctk.CTkToplevel):
 
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.pack(fill="x", padx=24, pady=(16, 20))
-        _ghost_button(row, "Cancel", self._cancel, height=38).pack(
+        _ghost_button(row, tr("Cancel"), self._cancel, height=38).pack(
             side="left", fill="x", expand=True, padx=(0, 6))
-        _primary_button(row, "Pair", self._ok, height=38).pack(
+        _primary_button(row, tr("Pair"), self._ok, height=38).pack(
             side="left", fill="x", expand=True, padx=(6, 0))
 
         self.entry.bind("<Return>", lambda e: self._ok())
@@ -747,9 +956,9 @@ class LogPanel(ctk.CTkFrame):
                          border_width=1, border_color=C["border"], **kw)
         head = ctk.CTkFrame(self, fg_color="transparent")
         head.pack(fill="x", padx=14, pady=(10, 2))
-        ctk.CTkLabel(head, text="ACTIVITY", font=(F_UI, 10, "bold"),
+        ctk.CTkLabel(head, text=tr("ACTIVITY"), font=(F_UI, 10, "bold"),
                      text_color=C["muted"]).pack(side="left")
-        ctk.CTkButton(head, text="Clear", width=54, height=22, font=(F_UI, 10),
+        ctk.CTkButton(head, text=tr("Clear"), width=54, height=22, font=(F_UI, 10),
                       fg_color="transparent", hover_color=C["surface_alt"],
                       text_color=C["dim"], corner_radius=6,
                       command=self.clear).pack(side="right")
@@ -793,12 +1002,12 @@ class FilePicker(ctk.CTkFrame):
         self.lbl = ctk.CTkLabel(left, text=label, font=(F_UI, 11, "bold"), height=16,
                                 text_color=C["dim"], anchor="w")
         self.lbl.pack(fill="x")
-        self.pv = ctk.StringVar(value="No file selected")
+        self.pv = ctk.StringVar(value=tr("No file selected"))
         self.pl = ctk.CTkLabel(left, textvariable=self.pv, font=(F_MONO, 11), height=18,
                                text_color=C["muted"], anchor="w")
         self.pl.pack(fill="x")
 
-        _ghost_button(self.box, "Browse", self._browse, height=32,
+        _ghost_button(self.box, tr("Browse"), self._browse, height=32,
                       font_size=11, width=84).pack(side="right", padx=8)
 
     def _fit_chars(self, width_px):
@@ -850,14 +1059,14 @@ class TipsCard(ctk.CTkFrame):
     def __init__(self, parent, **kw):
         super().__init__(parent, fg_color=C["surface"], corner_radius=14,
                          border_width=1, border_color=C["border"], **kw)
-        ctk.CTkLabel(self, text="GOOD TO KNOW", font=(F_UI, 9, "bold"), height=14,
+        ctk.CTkLabel(self, text=tr("GOOD TO KNOW"), font=(F_UI, 9, "bold"), height=14,
                      text_color=C["muted"], anchor="w").pack(
             fill="x", padx=16, pady=(10, 6))
         for text in (
-            "Signed apps go to ~/ATVLoader",
-            "Pair again every session",
-            "Run as administrator for the tunnel",
-            "Everything stays local",
+            tr("Signed apps go to ~/ATVLoader"),
+            tr("Pair again every session"),
+            tr("Run as administrator for the tunnel"),
+            tr("Everything stays local"),
         ):
             ctk.CTkLabel(self, text=f"·  {text}", font=(F_UI, 10), height=18,
                          text_color=C["dim"], anchor="w").pack(
@@ -891,7 +1100,7 @@ class StepCard(ctk.CTkFrame):
             ctk.CTkLabel(titles, text=subtitle, font=(F_UI, 10), height=15,
                          text_color=C["muted"], anchor="w").pack(fill="x")
 
-        self.status = ctk.CTkLabel(head, text="  WAITING  ", height=22,
+        self.status = ctk.CTkLabel(head, text=f"  {tr('WAITING')}  ", height=22,
                                    font=(F_UI, 9, "bold"), fg_color=C["surface_alt"],
                                    corner_radius=8, text_color=C["muted"])
         self.status.pack(side="right")
@@ -901,7 +1110,7 @@ class StepCard(ctk.CTkFrame):
 
     def set_status(self, text, color=None):
         if not text:
-            self.status.configure(text="  WAITING  ", text_color=C["muted"],
+            self.status.configure(text=f"  {tr('WAITING')}  ", text_color=C["muted"],
                                   fg_color=C["surface_alt"])
             return
         bg = {C["ok"]: C["ok_soft"], C["warn"]: C["warn_soft"],
@@ -987,7 +1196,7 @@ class ATVLoaderApp(ctk.CTk):
         titles.pack(side="left")
         ctk.CTkLabel(titles, text="ATVLoader", font=(F_UI, 25, "bold"),
                      text_color=C["text"], anchor="w").pack(fill="x")
-        ctk.CTkLabel(titles, text="Sideload tvOS apps from Windows — no Mac, no Xcode",
+        ctk.CTkLabel(titles, text=tr("Sideload tvOS apps from Windows — no Mac, no Xcode"),
                      font=(F_UI, 11), text_color=C["dim"], anchor="w").pack(fill="x")
 
         ctk.CTkLabel(hdr, text=f" v{__version__} ", width=56, height=26,
@@ -1019,8 +1228,8 @@ class ATVLoaderApp(ctk.CTk):
         self.col_right = ctk.CTkFrame(cols, fg_color="transparent")
         self.col_right.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
 
-        for col, caption in ((self.col_left, "PREPARE THE APP"),
-                             (self.col_right, "SEND IT TO YOUR APPLE TV")):
+        for col, caption in ((self.col_left, tr("PREPARE THE APP")),
+                             (self.col_right, tr("SEND IT TO YOUR APPLE TV"))):
             ctk.CTkLabel(col, text=caption, font=(F_UI, 9, "bold"),
                          text_color=C["muted"], anchor="w").pack(
                 fill="x", padx=(16, 0), pady=(0, 6))
@@ -1071,11 +1280,11 @@ class ATVLoaderApp(ctk.CTk):
 
     # -- step 1: ipa --
     def _s1(self):
-        self.step1 = StepCard(self.col_left, 1, "Select IPA",
-                              "Pick the tvOS app you want to install")
+        self.step1 = StepCard(self.col_left, 1, tr("Select IPA"),
+                              tr("Pick the tvOS app you want to install"))
         self.step1.pack(fill="x")
-        self.ipa_fp = FilePicker(self.step1.content, "IPA file",
-                                 [("IPA", "*.ipa"), ("All files", "*.*")],
+        self.ipa_fp = FilePicker(self.step1.content, tr("IPA file"),
+                                 [(tr("IPA"), "*.ipa"), (tr("All files"), "*.*")],
                                  on_select=self._ipa_sel)
         self.ipa_fp.pack(fill="x")
 
@@ -1084,7 +1293,7 @@ class ATVLoaderApp(ctk.CTk):
         mb = os.path.getsize(p) / 1048576
         self.step1.set_status(f"{mb:.1f} MB", C["text"])
         self.step1.mark_ok()
-        self.logp.append(f"IPA: {Path(p).name} ({mb:.1f} MB)")
+        self.logp.append(tr("IPA: {name} ({size:.1f} MB)", name=Path(p).name, size=mb))
         try:
             with zipfile.ZipFile(p) as zf:
                 for n in zf.namelist():
@@ -1093,59 +1302,61 @@ class ATVLoaderApp(ctk.CTk):
                         bid = info.get("CFBundleIdentifier", "?")
                         bn = info.get("CFBundleDisplayName", info.get("CFBundleName", "?"))
                         self.step1.set_status(_clip(str(bn), 22), C["text"])
-                        self.logp.append(f"  Bundle: {bid}")
+                        self.logp.append(tr("  Bundle: {bundle}", bundle=bid))
                         break
         except Exception as e:
             log.debug(f"Could not read IPA metadata: {e}")
 
     # -- step 2: signing --
     def _s2(self):
-        self.step2 = StepCard(self.col_left, 2, "Sign the app",
-                              "Use your Apple certificate and provisioning profile")
+        self.step2 = StepCard(self.col_left, 2, tr("Sign the app"),
+                              tr("Use your Apple certificate and provisioning profile"))
         self.step2.pack(fill="x")
 
-        self.p12_fp = FilePicker(self.step2.content, "Certificate (.p12)",
-                                 [("P12", "*.p12"), ("PFX", "*.pfx"), ("All files", "*.*")])
+        self.p12_fp = FilePicker(self.step2.content, tr("Certificate (.p12)"),
+                                 [(tr("P12"), "*.p12"), (tr("PFX"), "*.pfx"),
+                                  (tr("All files"), "*.*")])
         self.p12_fp.pack(fill="x", pady=(0, 8))
 
         row = ctk.CTkFrame(self.step2.content, fg_color="transparent")
         row.pack(fill="x", pady=(0, 8))
-        ctk.CTkLabel(row, text="Password", font=(F_UI, 11, "bold"), text_color=C["dim"],
+        ctk.CTkLabel(row, text=tr("Password"), font=(F_UI, 11, "bold"), text_color=C["dim"],
                      width=104, anchor="w").pack(side="left", padx=(10, 8))
         self.pw = ctk.CTkEntry(row, show="•", font=(F_MONO, 12), fg_color=C["input"],
                                border_color=C["border"], text_color=C["text"], height=34,
-                               corner_radius=8, placeholder_text="leave blank if none")
+                               corner_radius=8, placeholder_text=tr("leave blank if none"))
         self.pw.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.pw_toggle = _ghost_button(row, "Show", self._toggle_pw, height=34,
+        self.pw_toggle = _ghost_button(row, tr("Show"), self._toggle_pw, height=34,
                                        font_size=11, width=60)
         self.pw_toggle.pack(side="right")
 
-        self.prov_fp = FilePicker(self.step2.content, "Provisioning profile",
-                                  [("Provisioning", "*.mobileprovision"), ("All files", "*.*")])
+        self.prov_fp = FilePicker(self.step2.content, tr("Provisioning profile"),
+                                  [(tr("Provisioning"), "*.mobileprovision"),
+                                   (tr("All files"), "*.*")])
         self.prov_fp.pack(fill="x", pady=(0, 8))
 
         row2 = ctk.CTkFrame(self.step2.content, fg_color="transparent")
         row2.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(row2, text="Bundle ID", font=(F_UI, 11, "bold"), text_color=C["dim"],
+        ctk.CTkLabel(row2, text=tr("Bundle ID"), font=(F_UI, 11, "bold"), text_color=C["dim"],
                      width=104, anchor="w").pack(side="left", padx=(10, 8))
         self.bid = ctk.CTkEntry(row2, font=(F_MONO, 12), fg_color=C["input"],
                                 border_color=C["border"], text_color=C["text"], height=34,
-                                corner_radius=8, placeholder_text="com.example.app (optional)")
+                                corner_radius=8, placeholder_text=tr("com.example.app (optional)"))
         self.bid.pack(side="left", fill="x", expand=True)
 
-        self.sign_btn = _primary_button(self.step2.content, "Sign IPA", self._sign, height=42)
+        self.sign_btn = _primary_button(self.step2.content, tr("Sign IPA"), self._sign, height=42)
         self.sign_btn.pack(fill="x")
 
     # -- step 3: connect --
     def _s3(self):
-        self.step3 = StepCard(self.col_right, 3, "Connect Apple TV",
-                              "Scan, pair with the PIN and open the tunnel")
+        self.step3 = StepCard(self.col_right, 3, tr("Connect Apple TV"),
+                              tr("Scan, pair with the PIN and open the tunnel"))
         self.step3.pack(fill="x")
 
         self.hint = ctk.CTkLabel(
             self.step3.content,
-            text="Pair every session. On Apple TV: Settings → Remotes and Devices → "
-                 "Remote App and Devices.",
+            text=tr("Pair every session. On Apple TV: Settings → Remotes and Devices → "
+                    "Remote App and Devices."),
             font=(F_UI, 10), text_color=C["muted"], anchor="w",
             justify="left", wraplength=340)
         self.hint.pack(fill="x", pady=(0, 10))
@@ -1156,10 +1367,10 @@ class ATVLoaderApp(ctk.CTk):
 
         sel_row = ctk.CTkFrame(self.step3.content, fg_color="transparent")
         sel_row.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(sel_row, text="Device", font=(F_UI, 11, "bold"), text_color=C["dim"],
+        ctk.CTkLabel(sel_row, text=tr("Device"), font=(F_UI, 11, "bold"), text_color=C["dim"],
                      width=62, anchor="w").pack(side="left", padx=(2, 8))
         self.dev_dropdown = ctk.CTkOptionMenu(
-            sel_row, values=["No devices — click Scan"],
+            sel_row, values=[tr("No devices — click Scan")],
             font=(F_MONO, 11), fg_color=C["input"], button_color=C["accent"],
             button_hover_color=C["accent_h"], dropdown_fg_color=C["surface"],
             dropdown_hover_color=C["surface_alt"], text_color=C["text"],
@@ -1170,20 +1381,20 @@ class ATVLoaderApp(ctk.CTk):
 
         buttons = ctk.CTkFrame(self.step3.content, fg_color="transparent")
         buttons.pack(fill="x")
-        self.scan_b = _ghost_button(buttons, "1. Scan", self._scan)
+        self.scan_b = _ghost_button(buttons, tr("1. Scan"), self._scan)
         self.scan_b.pack(side="left", fill="x", expand=True, padx=(0, 5))
-        self.pair_b = _ghost_button(buttons, "2. Pair", self._pair)
+        self.pair_b = _ghost_button(buttons, tr("2. Pair"), self._pair)
         self.pair_b.pack(side="left", fill="x", expand=True, padx=(5, 0))
-        self.tun_b = _primary_button(self.step3.content, "3. Start Tunnel", self._tunnel,
+        self.tun_b = _primary_button(self.step3.content, tr("3. Start Tunnel"), self._tunnel,
                                      height=34, font_size=12)
         self.tun_b.pack(fill="x", pady=(8, 0))
 
     # -- step 4: install --
     def _s4(self):
-        self.step4 = StepCard(self.col_right, 4, "Install to Apple TV",
-                              "Send the signed app over the tunnel")
+        self.step4 = StepCard(self.col_right, 4, tr("Install to Apple TV"),
+                              tr("Send the signed app over the tunnel"))
         self.step4.pack(fill="x")
-        self.inst_btn = _primary_button(self.step4.content, "Install App",
+        self.inst_btn = _primary_button(self.step4.content, tr("Install App"),
                                         self._install, height=46, font_size=15)
         self.inst_btn.pack(fill="x")
 
@@ -1194,29 +1405,29 @@ class ATVLoaderApp(ctk.CTk):
             self.chip_zsign.set("ok")
             self.logp.append(f"zsign: {s.zsign_path}")
         else:
-            self.chip_zsign.set("err", "zsign missing")
-            self.logp.append("zsign not found — place zsign.exe next to ATVLoader.exe", "warning")
+            self.chip_zsign.set("err", tr("zsign missing"))
+            self.logp.append(tr("zsign not found — place zsign.exe next to ATVLoader.exe"), "warning")
 
         if importlib.util.find_spec("pymobiledevice3"):
             self.chip_pmd.set("ok")
             self.logp.append("pymobiledevice3 OK")
         else:
-            self.chip_pmd.set("err", "pymobiledevice3 missing")
-            self.logp.append("pymobiledevice3 missing — run SETUP_DEPS.bat", "error")
+            self.chip_pmd.set("err", tr("pymobiledevice3 missing"))
+            self.logp.append(tr("pymobiledevice3 missing — run SETUP_DEPS.bat"), "error")
 
         if importlib.util.find_spec("zeroconf"):
             self.logp.append("zeroconf OK")
         else:
-            self.logp.append("zeroconf missing", "warning")
+            self.logp.append(tr("zeroconf missing"), "warning")
 
-        self.logp.append(f"Platform: {platform.system()}")
+        self.logp.append(tr("Platform: {platform}", platform=platform.system()))
         if is_admin():
             self.chip_admin.set("ok")
-            self.logp.append("Running as Administrator ✓", "success")
+            self.logp.append(tr("Running as Administrator ✓"), "success")
         else:
-            self.chip_admin.set("err", "not admin")
-            self.logp.append("NOT running as admin — tunnel step will fail! Restart as admin.", "warning")
-        self.logp.append("Pair every session: Scan → Pair → Tunnel → Install.")
+            self.chip_admin.set("err", tr("not admin"))
+            self.logp.append(tr("NOT running as admin — tunnel step will fail! Restart as admin."), "warning")
+        self.logp.append(tr("Pair every session: Scan → Pair → Tunnel → Install."))
 
     def _refresh_actions(self):
         s = self.app_state
@@ -1270,7 +1481,7 @@ class ATVLoaderApp(ctk.CTk):
     def _toggle_pw(self):
         self._pw_visible = not self._pw_visible
         self.pw.configure(show="" if self._pw_visible else "•")
-        self.pw_toggle.configure(text="Hide" if self._pw_visible else "Show")
+        self.pw_toggle.configure(text=tr("Hide") if self._pw_visible else tr("Show"))
 
     # ── sign ──
     def _sign(self):
@@ -1278,37 +1489,37 @@ class ATVLoaderApp(ctk.CTk):
         ipa, p12, pw, prov = s.ipa_path, self.p12_fp.get_path(), self.pw.get(), self.prov_fp.get_path()
         bid = self.bid.get().strip() or None
         if not ipa:
-            return messagebox.showwarning("Missing", "Select an IPA first")
+            return messagebox.showwarning(tr("Missing"), tr("Select an IPA first"))
         if not p12:
-            return messagebox.showwarning("Missing", "Select a .p12 certificate")
+            return messagebox.showwarning(tr("Missing"), tr("Select a .p12 certificate"))
         if not prov:
-            return messagebox.showwarning("Missing", "Select a provisioning profile")
+            return messagebox.showwarning(tr("Missing"), tr("Select a provisioning profile"))
         if not s.zsign_path:
-            return messagebox.showerror("Missing", "zsign.exe not found")
+            return messagebox.showerror(tr("Missing"), tr("zsign.exe not found"))
 
         out = os.path.join(s.output_dir, f"signed_{Path(ipa).stem}.ipa")
-        self.sign_btn.configure(state="disabled", text="Signing...")
+        self.sign_btn.configure(state="disabled", text=tr("Signing..."))
         self.step2.reset()
-        self.step2.set_status("Signing...", C["warn"])
+        self.step2.set_status(tr("Signing..."), C["warn"])
         self._set_busy(True)
 
         def do():
-            self._l("Signing...")
+            self._l(tr("Signing..."))
             ok, msg = sign_ipa(ipa, p12, pw, prov, out, s.zsign_path,
                                bundle_id=bid, progress_callback=self._l)
 
             def finish():
                 self._set_busy(False)
-                self.sign_btn.configure(state="normal", text="Sign IPA")
+                self.sign_btn.configure(state="normal", text=tr("Sign IPA"))
                 if ok:
                     s.signed_ipa_path = out
                     self.step2.mark_ok()
-                    self.step2.set_status("Signed ✓", C["ok"])
-                    self._l(f"Signed: {out}", "success")
+                    self.step2.set_status(tr("Signed ✓"), C["ok"])
+                    self._l(tr("Signed: {path}", path=out), "success")
                 else:
                     self.step2.mark_err()
-                    self.step2.set_status("Failed", C["err"])
-                    self._l(f"Failed: {msg}", "error")
+                    self.step2.set_status(tr("Failed"), C["err"])
+                    self._l(tr("Failed: {message}", message=msg), "error")
                 self._refresh_actions()
 
             self.after(0, finish)
@@ -1321,20 +1532,21 @@ class ATVLoaderApp(ctk.CTk):
             label = f"{d.name}  ({d.address})"
             if label == choice:
                 self.app_state.selected_device = d
-                self._l(f"Selected: {d.name} at {d.address}:{d.port}")
+                self._l(tr("Selected: {name} at {address}:{port}",
+                           name=d.name, address=d.address, port=d.port))
                 break
         self._refresh_actions()
 
     # ── scan ──
     def _scan(self):
-        self.scan_b.configure(state="disabled", text="Scanning...")
-        self.pair_b.configure(text="2. Pair", border_color=C["border"], text_color=C["text"])
+        self.scan_b.configure(state="disabled", text=tr("Scanning..."))
+        self.pair_b.configure(text=tr("2. Pair"), border_color=C["border"], text_color=C["text"])
         self.step3.reset()
-        self.step3.set_status("Scanning...", C["warn"])
+        self.step3.set_status(tr("Scanning..."), C["warn"])
         self._set_busy(True)
 
         def do():
-            self._l("Scanning...")
+            self._l(tr("Scanning..."))
             devs = discover_apple_tvs(timeout=8.0, progress_callback=self._l)
             self.app_state.discovered_devices = devs
 
@@ -1344,13 +1556,13 @@ class ATVLoaderApp(ctk.CTk):
                     self.dev_dropdown.configure(values=labels)
                     self.dev_dropdown.set(labels[0])
                     self.app_state.selected_device = devs[0]
-                    self.step3.set_status(f"{len(devs)} found", C["ok"])
+                    self.step3.set_status(tr("{count} found", count=len(devs)), C["ok"])
                 else:
-                    self.dev_dropdown.configure(values=["No devices found"])
-                    self.dev_dropdown.set("No devices found")
+                    self.dev_dropdown.configure(values=[tr("No devices found")])
+                    self.dev_dropdown.set(tr("No devices found"))
                     self.app_state.selected_device = None
-                    self.step3.set_status("No devices", C["warn"])
-                self.scan_b.configure(state="normal", text="1. Scan")
+                    self.step3.set_status(tr("No devices"), C["warn"])
+                self.scan_b.configure(state="normal", text=tr("1. Scan"))
                 self._set_busy(False)
                 self._refresh_actions()
 
@@ -1362,26 +1574,26 @@ class ATVLoaderApp(ctk.CTk):
     def _pair(self):
         dev = self.app_state.selected_device
         if not dev:
-            return messagebox.showwarning("No device", "Scan for devices first")
-        self.pair_b.configure(state="disabled", text="Pairing...")
-        self.step3.set_status("Pairing...", C["warn"])
+            return messagebox.showwarning(tr("No device"), tr("Scan for devices first"))
+        self.pair_b.configure(state="disabled", text=tr("Pairing..."))
+        self.step3.set_status(tr("Pairing..."), C["warn"])
         self._set_busy(True)
 
         def do():
-            self._l(f"Pairing with {dev.name}...")
+            self._l(tr("Pairing with {name}...", name=dev.name))
             ok, msg = pair_device(dev, pin_callback=self._ask_pin, progress_callback=self._l)
 
             def finish():
                 self._set_busy(False)
                 if ok:
                     dev.paired = True
-                    self.pair_b.configure(text="Paired ✓", border_color=C["ok"], text_color=C["ok"])
-                    self.step3.set_status("Paired", C["ok"])
+                    self.pair_b.configure(text=tr("Paired ✓"), border_color=C["ok"], text_color=C["ok"])
+                    self.step3.set_status(tr("Paired"), C["ok"])
                     self._l(msg, "success")
                 else:
-                    self.pair_b.configure(text="2. Pair", border_color=C["border"],
+                    self.pair_b.configure(text=tr("2. Pair"), border_color=C["border"],
                                           text_color=C["text"])
-                    self.step3.set_status("Pairing failed", C["err"])
+                    self.step3.set_status(tr("Pairing failed"), C["err"])
                     self._l(msg, "error")
                 self._refresh_actions()
 
@@ -1393,41 +1605,41 @@ class ATVLoaderApp(ctk.CTk):
     def _tunnel(self):
         if not is_admin():
             messagebox.showwarning(
-                "Admin Required",
-                "Tunnel requires Administrator privileges.\n\n"
-                "Close ATVLoader, right-click the .exe, and select 'Run as administrator'.")
+                tr("Admin Required"),
+                tr("Tunnel requires Administrator privileges.\n\n"
+                   "Close ATVLoader, right-click the .exe, and select 'Run as administrator'."))
             return
 
-        self.tun_b.configure(state="disabled", text="Starting...")
-        self.step3.set_status("Connecting...", C["warn"])
+        self.tun_b.configure(state="disabled", text=tr("Starting..."))
+        self.step3.set_status(tr("Connecting..."), C["warn"])
         self._set_busy(True)
         dev = self.app_state.selected_device
 
         def do():
-            self._l("Starting tunnel...")
+            self._l(tr("Starting tunnel..."))
             udid = dev.identifier if dev else None
             ok, msg, proc, addr, port = start_tunnel(udid=udid, progress_callback=self._l)
 
             # Auto-heal pairing records created before altIRK support: they
             # cannot be matched over Bonjour and make the tunnel fail.
             if not ok and msg == STALE_PAIRING:
-                self._l("Outdated pairing record found — repairing automatically...", "warning")
+                self._l(tr("Outdated pairing record found — repairing automatically..."), "warning")
                 if dev:
-                    self._l("Your Apple TV will show a PIN. Enter it to re-pair.", "warning")
+                    self._l(tr("Your Apple TV will show a PIN. Enter it to re-pair."), "warning")
                     ok_pair, msg_pair = pair_device(dev, pin_callback=self._ask_pin,
                                                     progress_callback=self._l)
                     if ok_pair:
                         dev.paired = True
-                        self._l(f"{msg_pair} Retrying tunnel...", "success")
+                        self._l(tr("{message} Retrying tunnel...", message=msg_pair), "success")
                         ok, msg, proc, addr, port = start_tunnel(udid=udid,
                                                                  progress_callback=self._l)
                     else:
-                        msg = f"Re-pairing failed: {msg_pair}"
+                        msg = tr("Pairing failed: {error}", error=msg_pair)
                 else:
                     removed = clear_stale_pair_records()
-                    self._l(f"Removed {removed} outdated pairing record(s). "
-                            "Scan and Pair again, then Start Tunnel.", "warning")
-                    msg = "No device selected for automatic re-pairing"
+                    self._l(tr("Removed {count} outdated pairing record(s). Scan and Pair again, then Start Tunnel.",
+                               count=removed), "warning")
+                    msg = tr("No device selected for automatic re-pairing")
 
             def finish():
                 self._set_busy(False)
@@ -1436,13 +1648,13 @@ class ATVLoaderApp(ctk.CTk):
                     self.app_state.rsd_address = addr
                     self.app_state.rsd_port = port
                     self.step3.mark_ok()
-                    self.step3.set_status("Connected", C["ok"])
-                    self.tun_b.configure(text="Tunnel Active ✓", fg_color=C["ok"],
+                    self.step3.set_status(tr("Connected"), C["ok"])
+                    self.tun_b.configure(text=tr("Tunnel Active ✓"), fg_color=C["ok"],
                                          hover_color=C["ok"], text_color="#04110d")
                     self._l(msg, "success")
                 else:
-                    self.step3.set_status("Tunnel failed", C["err"])
-                    self.tun_b.configure(text="3. Start Tunnel")
+                    self.step3.set_status(tr("Tunnel failed"), C["err"])
+                    self.tun_b.configure(text=tr("3. Start Tunnel"))
                     self._l(msg, "error")
                 self._refresh_actions()
 
@@ -1454,31 +1666,31 @@ class ATVLoaderApp(ctk.CTk):
     def _install(self):
         s = self.app_state
         if not s.signed_ipa_path or not os.path.isfile(s.signed_ipa_path):
-            return messagebox.showwarning("Missing", "Sign an IPA first (Step 2)")
+            return messagebox.showwarning(tr("Missing"), tr("Sign an IPA first (Step 2)"))
         if not s.rsd_address or not s.rsd_port:
-            return messagebox.showwarning("No tunnel", "Start a tunnel first (Step 3)")
+            return messagebox.showwarning(tr("No tunnel"), tr("Start a tunnel first (Step 3)"))
 
-        self.inst_btn.configure(state="disabled", text="Installing...")
+        self.inst_btn.configure(state="disabled", text=tr("Installing..."))
         self.step4.reset()
-        self.step4.set_status("Installing...", C["warn"])
+        self.step4.set_status(tr("Installing..."), C["warn"])
         self._set_busy(True)
 
         def do():
-            self._l("Installing to Apple TV...")
+            self._l(tr("Installing to Apple TV..."))
             ok, msg = install_ipa(s.signed_ipa_path, s.rsd_address, s.rsd_port,
                                   progress_callback=self._l)
 
             def finish():
                 self._set_busy(False)
-                self.inst_btn.configure(state="normal", text="Install App")
+                self.inst_btn.configure(state="normal", text=tr("Install App"))
                 if ok:
                     self.step4.mark_ok()
-                    self.step4.set_status("Installed ✓", C["ok"])
+                    self.step4.set_status(tr("Installed ✓"), C["ok"])
                     self._l(msg, "success")
-                    self._l("Check your Apple TV!", "success")
+                    self._l(tr("Check your Apple TV!"), "success")
                 else:
                     self.step4.mark_err()
-                    self.step4.set_status("Failed", C["err"])
+                    self.step4.set_status(tr("Failed"), C["err"])
                     self._l(msg, "error")
                 self._refresh_actions()
 
