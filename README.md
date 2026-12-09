@@ -125,6 +125,7 @@ Si algo falla, revisa el archivo de log para más detalles:
 
 - Firma: [zsign](https://github.com/zhlynn/zsign) (licencia MIT)
 - Comunicación con el dispositivo: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (GPL 3.0)
+- Interfaz, icono y ajustes de este fork: **WaPeR** (`Mod. por WaPeR` en la cabecera)
 
 ## Licencia
 

@@ -99,6 +99,9 @@ python -m PyInstaller ^
     --hidden-import "hyperframe" ^
     --hidden-import "ifaddr" ^
     --hidden-import "ctypes" ^
+    --add-data "%~dp0assets\icon.ico;assets" ^
+    --add-data "%~dp0assets\icon.png;assets" ^
+    --icon "%~dp0assets\icon.ico" ^
     "%~dp0atvloader.py"
 
 if errorlevel 1 (

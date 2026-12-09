@@ -125,6 +125,7 @@ If something fails, check the log file for details:
 
 - Signing: [zsign](https://github.com/zhlynn/zsign) (MIT License)
 - Device communication: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (GPL 3.0)
+- UI, icon and fork changes: **WaPeR** (`Mod. by WaPeR` in the header)
 
 ## License
 

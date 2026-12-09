@@ -126,6 +126,7 @@ _ES = {
     "WAITING": "EN ESPERA",
     # header / columns
     "Sideload tvOS apps from Windows — no Mac, no Xcode": "Instala apps de tvOS desde Windows: sin Mac, sin Xcode",
+    "Mod. by WaPeR": "Mod. por WaPeR",
     "PREPARE THE APP": "PREPARA LA APP",
     "SEND IT TO YOUR APPLE TV": "ENVÍALA A TU APPLE TV",
     # step 1
@@ -856,20 +857,65 @@ def _ghost_button(parent, text, command=None, **kw):
     )
 
 
-def _window_icon(size=64):
-    """Draw the window icon at runtime; returns None if Pillow is unavailable."""
+def _icon_image(size=512):
+    """Draw the ATVLoader icon: rounded purple tile with a white share arrow.
+
+    Returns None if Pillow is unavailable.
+    """
     try:
         from PIL import Image, ImageDraw
-        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle((1, 1, size - 2, size - 2), radius=15, fill=C["accent"])
-        draw.polygon(
-            [(size * 0.38, size * 0.28), (size * 0.38, size * 0.72), (size * 0.74, size * 0.50)],
-            fill="#ffffff",
-        )
-        return img
     except Exception:
         return None
+    size = max(int(size), 16)
+    k = size / 512
+
+    grad = Image.new("RGB", (1, size))
+    top, bottom = (138, 109, 255), (97, 66, 235)
+    for y in range(size):
+        t = y / (size - 1)
+        grad.putpixel((0, y), tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    grad = grad.resize((size, size))
+
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, size - 1, size - 1), radius=max(1, int(size * 0.219)), fill=255,
+    )
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    img.paste(grad, (0, 0), mask)
+
+    draw = ImageDraw.Draw(img)
+    stroke = max(1, round(34 * k))
+    white = "#ffffff"
+
+    def dot(x, y, r):
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=white)
+
+    # open tray
+    draw.line(
+        ((116 * k, 286 * k), (116 * k, 384 * k), (396 * k, 384 * k), (396 * k, 286 * k)),
+        fill=white, width=stroke, joint="curve",
+    )
+    dot(116 * k, 286 * k, stroke / 2)
+    dot(396 * k, 286 * k, stroke / 2)
+
+    # short rounded arrow coming out of the tray
+    cx = 256 * k
+    tip_y, head_y, shaft_bottom = 122 * k, 198 * k, 330 * k
+    half = 60 * k
+    draw.line((cx, tip_y, cx, shaft_bottom), fill=white, width=stroke)
+    draw.line((cx, tip_y, cx - half, head_y), fill=white, width=stroke)
+    draw.line((cx, tip_y, cx + half, head_y), fill=white, width=stroke)
+    dot(cx, tip_y, stroke / 2)
+    dot(cx - half, head_y, stroke / 2)
+    dot(cx + half, head_y, stroke / 2)
+    dot(cx, shaft_bottom, stroke / 2)
+    return img
+
+
+def _asset_path(name):
+    """Path to a bundled asset, both from source and from the PyInstaller build."""
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, "assets", name)
 
 
 class StatusChip(ctk.CTkFrame):
@@ -1174,13 +1220,22 @@ class ATVLoaderApp(ctk.CTk):
         self.geometry(f"{int(w)}x{int(h)}+{int(x)}+{int(y)}")
 
     def _set_window_icon(self):
-        icon = _window_icon()
-        if icon is None:
-            return
+        # A multi-size .ico gives Windows crisp pixels for the titlebar and taskbar.
+        try:
+            ico = _asset_path("icon.ico")
+            if os.path.isfile(ico):
+                self.iconbitmap(ico)
+                return
+        except Exception:
+            pass
         try:
             from PIL import ImageTk
-            self._icon_img = ImageTk.PhotoImage(icon)
-            self.iconphoto(True, self._icon_img)
+            sizes = (256, 128, 64, 48, 32, 16)
+            imgs = [ImageTk.PhotoImage(_icon_image(s)) for s in sizes if _icon_image(s) is not None]
+            if not imgs:
+                return
+            self._icon_imgs = imgs
+            self.iconphoto(True, *imgs)
         except Exception:
             pass
 
@@ -1188,16 +1243,26 @@ class ATVLoaderApp(ctk.CTk):
         hdr = ctk.CTkFrame(self, fg_color="transparent")
         hdr.pack(fill="x", padx=24, pady=(14, 10))
 
-        ctk.CTkLabel(hdr, text="▶", width=46, height=46, font=(F_UI, 17, "bold"),
-                     fg_color=C["accent"], corner_radius=14,
-                     text_color="#ffffff").pack(side="left", padx=(0, 14))
+        mark = _icon_image(128)
+        if mark is not None:
+            self._mark_img = ctk.CTkImage(light_image=mark, dark_image=mark, size=(46, 46))
+            ctk.CTkLabel(hdr, text="", image=self._mark_img, width=46, height=46).pack(
+                side="left", padx=(0, 14),
+            )
+        else:
+            ctk.CTkLabel(hdr, text="▶", width=46, height=46, font=(F_UI, 17, "bold"),
+                         fg_color=C["accent"], corner_radius=14,
+                         text_color="#ffffff").pack(side="left", padx=(0, 14))
 
         titles = ctk.CTkFrame(hdr, fg_color="transparent")
         titles.pack(side="left")
         ctk.CTkLabel(titles, text="ATVLoader", font=(F_UI, 25, "bold"),
                      text_color=C["text"], anchor="w").pack(fill="x")
-        ctk.CTkLabel(titles, text=tr("Sideload tvOS apps from Windows — no Mac, no Xcode"),
-                     font=(F_UI, 11), text_color=C["dim"], anchor="w").pack(fill="x")
+        ctk.CTkLabel(
+            titles,
+            text=f"{tr('Sideload tvOS apps from Windows — no Mac, no Xcode')}   ·   {tr('Mod. by WaPeR')}",
+            font=(F_UI, 11), text_color=C["dim"], anchor="w",
+        ).pack(fill="x")
 
         ctk.CTkLabel(hdr, text=f" v{__version__} ", width=56, height=26,
                      font=(F_MONO, 10, "bold"), text_color=C["accent_h"],
