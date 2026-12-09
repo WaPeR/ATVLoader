@@ -1,109 +1,134 @@
 # ATVLoader
-Sideload to your AppleTV Device Locally with a Windows PC! NO MAC NO XCODE
 
-## Requirements
+**Español** · [English](README.en.md)
+
+[![Release](https://img.shields.io/github/v/release/WaPeR/ATVLoader?color=7b5cff&label=release)](https://github.com/WaPeR/ATVLoader/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-2ee6a8)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078d4)](#requisitos)
+[![Python](https://img.shields.io/badge/python-3.10%2B-ffb020)](#requisitos)
+
+Instala apps de tvOS en tu Apple TV desde Windows. **Sin Mac, sin Xcode.**
+
+<p align="center">
+  <img src="docs/screenshot-top.png" width="44%" alt="ATVLoader: pasos 1 y 2">
+  <img src="docs/screenshot-bottom.png" width="44%" alt="ATVLoader: pasos 3 y 4">
+</p>
+
+## Características
+
+- Interfaz de escritorio con estado de dependencias (`zsign`, `pymobiledevice3`, admin) y progreso visible.
+- Firma de IPAs con [zsign](https://github.com/zhlynn/zsign).
+- Descubre tu Apple TV por Bonjour y la empareja con el PIN que aparece en pantalla.
+- Abre el túnel con `pymobiledevice3` e instala la app firmada.
+- **Auto-reparación del registro de emparejamiento**: si el túnel falla porque el registro es anterior a `altIRK`, borra solo los registros obsoletos, te pide el PIN y reintenta automáticamente.
+- Timeouts reales en túnel e instalación: la app no se queda colgada si un proceso hijo se queda en silencio.
+- Log rotativo en `%USERPROFILE%\ATVLoader\logs\atvloader.log`.
+- Todo se ejecuta en local: no se envía nada a servidores externos.
+
+## Requisitos
+
 - Windows 10/11
-- Python 3.10+ (https://python.org — **check "Add to PATH"** during install)
-- **zsign.exe** — the signing binary. Download `zsign-windows-x64.zip` from
-  [zhlynn/zsign releases](https://github.com/zhlynn/zsign/releases) and put
-  `zsign.exe` next to `ATVLoader.exe` (or in a `bin` folder beside it).
-- **Microsoft C++ Build Tools** — required for compiling some Python dependencies
-  - Download from https://visualstudio.microsoft.com/visual-cpp-build-tools/
-  - During install, select **"Desktop development with C++"**
-- Apple TV on the same WiFi network as your PC
-- **Your own signing certificate (.p12) and provisioning profile (.mobileprovision)** — see below
+- Python 3.10+ (https://python.org — marca **"Add to PATH"** durante la instalación)
+- **zsign.exe** — el binario de firma. Descarga `zsign-windows-x64.zip` desde
+  [zhlynn/zsign releases](https://github.com/zhlynn/zsign/releases) y coloca
+  `zsign.exe` junto a `ATVLoader.exe` (o en una carpeta `bin` al lado).
+- **Microsoft C++ Build Tools** — necesario para compilar algunas dependencias de Python
+  - Descarga: https://visualstudio.microsoft.com/es/visual-cpp-build-tools/
+  - Durante la instalación, selecciona **"Desarrollo de escritorio con C++"**
+- Apple TV en la misma red WiFi que tu PC
+- **Tu propio certificado de firma (.p12) y perfil de aprovisionamiento (.mobileprovision)** — ver abajo
 
-## ⚠️ You Need Your Own Certificate
+## ⚠️ Necesitas tu propio certificado
 
-ATVLoader does **not** include a signing certificate. You must provide:
+ATVLoader **no** incluye un certificado de firma. Debes aportar:
 
-| Item | What it is | Where to get it |
-|------|-----------|----------------|
-| tvOS .ipa | The app you want to install | Build one or obtain a decrypted IPA |
-| .p12 certificate | Your Apple signing identity | [Apple Developer Portal](https://developer.apple.com) ($99/yr) or a signing service |
-| .mobileprovision | Provisioning profile linked to your cert + Apple TV UDID | Apple Developer Portal — register your Apple TV's UDID first |
+| Elemento | Qué es | Dónde conseguirlo |
+|----------|--------|-------------------|
+| IPA de tvOS | La app que quieres instalar | Compílala o consigue una IPA desencriptada |
+| Certificado .p12 | Tu identidad de firma de Apple | [Apple Developer Portal](https://developer.apple.com) (99 $/año) o un servicio de firma |
+| .mobileprovision | Perfil de aprovisionamiento vinculado a tu certificado + UDID del Apple TV | Apple Developer Portal — registra antes el UDID de tu Apple TV |
 
-Without a paid Apple Developer account (or equivalent signing service), you cannot sign apps.
+Sin una cuenta de Apple Developer de pago (o un servicio de firma equivalente) no puedes firmar apps.
 
-## First Time Setup
+## Configuración inicial
 
-1. Install Python 3.10+ and Microsoft C++ Build Tools (see Requirements above)
-2. Download the release zip and extract to a folder
-3. Run `SETUP_DEPS.bat` (installs pymobiledevice3 and other dependencies)
+1. Instala Python 3.10+ y Microsoft C++ Build Tools (ver Requisitos)
+2. Descarga el ZIP del release y extráelo en una carpeta
+3. Ejecuta `SETUP_DEPS.bat` (instala pymobiledevice3 y el resto de dependencias)
 
-## Usage
+## Uso
 
-1. **Run ATVLoader.exe as Administrator** (right-click → Run as administrator)
-   - ⚠️ Admin is **required** for the tunnel step — it will fail otherwise
-2. **Select IPA** — pick your tvOS app file
-3. **Sign** — load your .p12 certificate + provisioning profile, enter password if any, click Sign
-4. **Connect Apple TV:**
-   - Click **Scan** to find your Apple TV on the network
-   - Select it from the dropdown
-   - Click **Pair** — **you need to pair every session** (enter the 6-digit PIN from your TV). Re-pairing overwrites the old one, no duplicates.
-   - Click **Start Tunnel** (requires admin privileges) — automatically retries up to 3 times if it fails
-5. **Install** — pushes the signed app to your Apple TV
+1. **Ejecuta ATVLoader.exe como Administrador** (clic derecho → Ejecutar como administrador)
+   - ⚠️ El modo administrador es **obligatorio** para el paso del túnel — si no, fallará
+2. **Selecciona la IPA** — elige el archivo de la app de tvOS
+3. **Firma** — carga tu certificado .p12 y el perfil de aprovisionamiento, escribe la contraseña si tiene, y pulsa Sign
+4. **Conecta el Apple TV:**
+   - Pulsa **Scan** para buscar tu Apple TV en la red
+   - Selecciónala en el desplegable
+   - Pulsa **Pair** — **hay que emparejar en cada sesión** (introduce el PIN de 6 dígitos que aparece en la TV). Reemparejar sobrescribe el anterior, no crea duplicados
+   - Pulsa **Start Tunnel** (requiere administrador) — reintenta automáticamente hasta 3 veces si falla
+5. **Instala** — envía la app firmada a tu Apple TV
 
-## Troubleshooting
+## Solución de problemas
 
-### QUIC Protocol Error during tunnel
-The tunnel auto-retries up to 3 times, but if it still fails:
-1. Make sure you are running ATVLoader **as Administrator**
-2. Re-scan for your Apple TV (it changes ports frequently)
-3. Re-pair the device (click Pair again — you should do this every session anyway)
-4. Then try Start Tunnel again
-5. If it persists, restart both your PC and Apple TV, and make sure they're on the same network
+### Error de protocolo QUIC durante el túnel
+El túnel reintenta automáticamente hasta 3 veces, pero si sigue fallando:
+1. Asegúrate de ejecutar ATVLoader **como Administrador**
+2. Vuelve a escanear tu Apple TV (cambia de puerto con frecuencia)
+3. Reempareja el dispositivo (pulsa Pair otra vez — de todos modos deberías hacerlo cada sesión)
+4. Prueba Start Tunnel de nuevo
+5. Si persiste, reinicia el PC y el Apple TV, y comprueba que están en la misma red
 
-### Outdated pairing record / "Device is not connected"
-Newer pymobiledevice3 versions store an `altIRK` in the remote pairing record. If the
-record was created by an older version, the tunnel fails with:
+### Registro de emparejamiento obsoleto / "Device is not connected"
+Las versiones recientes de pymobiledevice3 guardan un `altIRK` en el registro de emparejamiento remoto.
+Si el registro lo creó una versión anterior, el túnel falla con:
 
-`RemotePairing record ... predates altIRK recording` followed by `Device is not connected`.
+`RemotePairing record ... predates altIRK recording` seguido de `Device is not connected`.
 
-ATVLoader detects this during the tunnel step and repairs it automatically: it removes
-only the outdated records (those missing `peer_alt_irk`, valid pairings are kept), asks
-you to pair again (enter the PIN shown on the TV) and retries the tunnel.
+ATVLoader lo detecta durante el paso del túnel y lo repara automáticamente: elimina **solo** los
+registros obsoletos (los que no tienen `peer_alt_irk`; los emparejamientos válidos se conservan),
+te pide que emparejes de nuevo (introduce el PIN que aparece en la TV) y reintenta el túnel.
 
-If it still fails, clear it manually and pair again:
+Si aun así falla, límpialo manualmente y empareja otra vez:
 
 ```bat
 python -m pymobiledevice3 remote pair
 python -m pymobiledevice3 bonjour remotepairing-manual-pairing
 ```
 
-### Tunnel times out / fails
-- You **must** run as Administrator
-- Ensure your firewall isn't blocking Python or pymobiledevice3
-- Try disabling VPN if you have one active
+### El túnel tarda demasiado o falla
+- **Debes** ejecutar como Administrador
+- Comprueba que el firewall no bloquea Python o pymobiledevice3
+- Prueba a desactivar la VPN si tienes una activa
 
-### Apple TV not found during Scan
-- Verify Apple TV and PC are on the same WiFi/subnet
-- On Apple TV: Settings → Remotes and Devices → Remote App and Devices (must be enabled)
-- Try increasing scan timeout or scanning again
+### El Apple TV no aparece al escanear
+- Verifica que el Apple TV y el PC están en la misma WiFi/subred
+- En el Apple TV: Ajustes → Mandos y dispositivos → App remota y dispositivos (debe estar activado)
+- Prueba a aumentar el tiempo de escaneo o a escanear de nuevo
 
-### Pairing fails
-- Make sure you enter the PIN promptly when it appears on the TV
-- If pairing keeps failing, unpair from Apple TV settings and try again
+### Fallo al emparejar
+- Introduce el PIN en cuanto aparezca en la TV
+- Si el emparejamiento falla repetidamente, desempareja desde los ajustes del Apple TV y prueba otra vez
 
 ### Logs
-If something fails, check the log file for details:
+Si algo falla, revisa el archivo de log para más detalles:
 `%USERPROFILE%\ATVLoader\logs\atvloader.log`
 
-## Notes
+## Notas
 
-- **Pair every session** — the Apple TV connection is not persistent. Each time you open ATVLoader: Scan → Pair → Tunnel → Install. Re-pairing just overwrites the old one, it won't cause issues.
-- The tunnel has auto-retry (up to 3 attempts) — if it fails, it will kill stale processes and try again automatically
-- Everything runs locally — no data is sent to external servers
-- Signed IPAs are saved to `~/ATVLoader/` by default
+- **Empareja en cada sesión** — la conexión con el Apple TV no es persistente. Cada vez que abras ATVLoader: Scan → Pair → Tunnel → Install. Reemparejar solo sobrescribe el anterior, no causa problemas
+- El túnel tiene reintento automático (hasta 3 intentos) — si falla, mata los procesos obsoletos y lo vuelve a intentar
+- Todo se ejecuta en local — no se envían datos a servidores externos
+- Las IPAs firmadas se guardan en `~/ATVLoader/` por defecto
 
-## Credits
+## Créditos
 
-- Signing: [zsign](https://github.com/zhlynn/zsign) (MIT License)
-- Device communication: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (GPL 3.0)
+- Firma: [zsign](https://github.com/zhlynn/zsign) (licencia MIT)
+- Comunicación con el dispositivo: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (GPL 3.0)
 
-## License
+## Licencia
 
-ATVLoader is distributed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
-This project links against GPL-3.0 code (pymobiledevice3), so derivative distributions must keep the same license.
+ATVLoader se distribuye bajo la **GNU General Public License v3.0** — ver [LICENSE](LICENSE).
+Este proyecto enlaza código GPL-3.0 (pymobiledevice3), por lo que las distribuciones derivadas deben mantener la misma licencia.
 
-This repository is a fork of [schultzyyy271/ATVLoader](https://github.com/schultzyyy271/ATVLoader).
+Este repositorio es un fork de [schultzyyy271/ATVLoader](https://github.com/schultzyyy271/ATVLoader).
