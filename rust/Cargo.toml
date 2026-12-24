@@ -1,0 +1,17 @@
+[package]
+name = "atvloader"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Sideload tvOS apps to an Apple TV from Windows"
+
+[[bin]]
+name = "ATVLoader"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
