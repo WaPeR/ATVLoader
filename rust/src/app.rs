@@ -1,0 +1,1159 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, CornerRadius, Galley, Margin, Rect, Sense, Stroke,
+    StrokeKind, TextureHandle, Ui,
+};
+
+use crate::i18n::{tr, trf};
+use crate::theme::*;
+use crate::widgets;
+
+pub const VERSION: &str = "1.3";
+
+// Geometry calibrated against the live Python app at 150% (logical px @ 100%
+// DPI; multiplied by pixels_per_point on screen).
+const HEADER_TOP: f32 = 14.0;
+const HEADER_TOTAL_H: f32 = 86.0; // top margin + header (62) + 10px gap to scroll area
+const SCROLL_LEFT: f32 = 30.0;
+const SCROLL_RIGHT: f32 = 40.667;
+const COL_GAP: f32 = 13.333;
+const CONTENT_TOP_PAD: f32 = 6.0; // gap between scroll viewport and column content
+const CAPTION_CENTER_Y: f32 = 14.0; // relative to inner content origin (y=92)
+const CARDS_TOP: f32 = 34.0; // relative to inner content origin (cards start at y=126)
+const CARD_RADIUS: u8 = 14;
+const CARD_PAD_L: f32 = 18.667; // accent column + 16px content padding
+const CARD_PAD_R: f32 = 16.0;
+const CARD_HEAD_TOP: f32 = 10.667;
+const CARD_CONTENT_TOP: f32 = 54.0;
+const CARD_CONTENT_BOTTOM: f32 = 10.667;
+const PICKER_H: f32 = 50.0;
+const ROW_H: f32 = 34.0;
+const CARD_GAP: f32 = 10.0;
+const BUTTON_GAP: f32 = 9.333;
+const STEP1_H: f32 = 114.667;
+const STEP2_H: f32 = 308.667;
+const STEP4_H: f32 = 110.667;
+const CONNECTOR_H: f32 = 10.0;
+const TIPS_MIN_H: f32 = 110.0;
+const LOG_MIN_H: f32 = 200.0;
+const HINT_LINE_H: f32 = 13.333;
+const HINT_PAD: f32 = 1.333;
+const LOG_LINE_H: f32 = 12.667;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Idle,
+    Ok,
+    Err,
+}
+
+#[derive(Clone)]
+struct StepState {
+    mark: Mark,
+    status: Option<(String, Color32)>,
+}
+
+impl StepState {
+    fn new() -> Self {
+        Self {
+            mark: Mark::Idle,
+            status: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.mark = Mark::Idle;
+        self.status = None;
+    }
+
+    fn set_status(&mut self, text: impl Into<String>, color: Color32) {
+        self.status = Some((text.into(), color));
+    }
+
+    fn mark_ok(&mut self) {
+        self.mark = Mark::Ok;
+    }
+
+    fn mark_err(&mut self) {
+        self.mark = Mark::Err;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChipState {
+    Neutral,
+    Ok,
+    Warn,
+    Err,
+}
+
+#[derive(Clone)]
+struct Chip {
+    label: String,
+    state: ChipState,
+}
+
+impl Chip {
+    fn new(label: impl Into<String>, state: ChipState) -> Self {
+        Self {
+            label: label.into(),
+            state,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Info,
+    Success,
+    Warning,
+    #[allow(dead_code)]
+    Error,
+}
+
+struct LogEntry {
+    time: String,
+    text: String,
+    level: Level,
+}
+
+struct Metrics {
+    col_w: f32,
+    inner_w: f32,
+    hint: Arc<Galley>,
+    hint_h: f32,
+    step3_h: f32,
+    cols_h: f32,
+}
+
+pub struct AtvApp {
+    icon_tex: TextureHandle,
+    zsign_path: Option<PathBuf>,
+    ipa_path: Option<String>,
+    p12_path: Option<String>,
+    prov_path: Option<String>,
+    password: String,
+    show_pw: bool,
+    bundle_id: String,
+    signed_ipa: Option<String>,
+    busy: bool,
+    chip_zsign: Chip,
+    chip_proto: Chip,
+    chip_admin: Chip,
+    step1: StepState,
+    step2: StepState,
+    step3: StepState,
+    step4: StepState,
+    logs: Vec<LogEntry>,
+}
+
+impl AtvApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let (rgba, w, h) = icon_rgba(256);
+        let color_image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+        let icon_tex = cc
+            .egui_ctx
+            .load_texture("app_icon", color_image, egui::TextureOptions::LINEAR);
+
+        let zsign_path = find_zsign();
+        let mut app = Self {
+            icon_tex,
+            zsign_path: zsign_path.clone(),
+            ipa_path: None,
+            p12_path: None,
+            prov_path: None,
+            password: String::new(),
+            show_pw: false,
+            bundle_id: String::new(),
+            signed_ipa: None,
+            busy: false,
+            chip_zsign: Chip::new("zsign", ChipState::Neutral),
+            chip_proto: Chip::new("protocol", ChipState::Neutral),
+            chip_admin: Chip::new("admin", ChipState::Neutral),
+            step1: StepState::new(),
+            step2: StepState::new(),
+            step3: StepState::new(),
+            step4: StepState::new(),
+            logs: Vec::new(),
+        };
+        app.check_environment();
+        app
+    }
+
+    fn check_environment(&mut self) {
+        if let Some(path) = &self.zsign_path {
+            self.chip_zsign = Chip::new("zsign", ChipState::Ok);
+            self.log(format!("zsign: {}", path.display()), Level::Info);
+        } else {
+            self.chip_zsign = Chip::new(tr("zsign missing"), ChipState::Err);
+            self.log(
+                tr("zsign not found — place zsign.exe next to ATVLoader.exe"),
+                Level::Warning,
+            );
+        }
+
+        // The native protocol stack arrives in the following phases.
+        self.chip_proto = Chip::new(tr("WIP"), ChipState::Warn);
+        self.log(
+            tr("Native protocol stack: pending port (next phase)"),
+            Level::Info,
+        );
+
+        self.log(
+            trf("Platform: {platform}", &[("platform", "Windows".to_string())]),
+            Level::Info,
+        );
+        if widgets::is_admin() {
+            self.chip_admin = Chip::new("admin", ChipState::Ok);
+            self.log(tr("Running as Administrator ✓"), Level::Success);
+        } else {
+            self.chip_admin = Chip::new(tr("not admin"), ChipState::Err);
+            self.log(
+                tr("NOT running as admin — tunnel step will fail! Restart as admin."),
+                Level::Warning,
+            );
+        }
+        self.log(
+            tr("Pair every session: Scan → Pair → Tunnel → Install."),
+            Level::Info,
+        );
+    }
+
+    fn log(&mut self, text: impl Into<String>, level: Level) {
+        self.logs.push(LogEntry {
+            time: widgets::local_hms(),
+            text: text.into(),
+            level,
+        });
+    }
+
+    fn wip_action(&mut self, name: &str) {
+        self.log(
+            format!("{name}: {}", tr("Port pending — coming in a later phase")),
+            Level::Warning,
+        );
+    }
+
+    // ── header ────────────────────────────────────────────────────────────
+    fn draw_header(&self, ui: &Ui, rect: Rect) {
+        let ppp = ui.ctx().pixels_per_point();
+        let p = ui.painter();
+        let top = rect.top() + HEADER_TOP;
+        let left = rect.left() + 24.0;
+        let right = rect.right() - 24.0;
+
+        let icon_rect = Rect::from_min_size(pos2(left, top + 8.0), vec2(46.0, 46.0));
+        p.image(
+            self.icon_tex.id(),
+            icon_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            WHITE,
+        );
+
+        let tx = left + 46.0 + 14.0;
+        p.text(
+            pos2(tx, top + 17.0),
+            Align2::LEFT_CENTER,
+            "ATVLoader",
+            tk_bold(ppp, 25.0),
+            TEXT,
+        );
+        let sub = format!(
+            "{}   ·   {}",
+            tr("Sideload tvOS apps from Windows — no Mac, no Xcode"),
+            tr("Mod. by WaPeR")
+        );
+        p.text(
+            pos2(tx, top + 48.0),
+            Align2::LEFT_CENTER,
+            sub,
+            tk_ui(ppp, 11.0),
+            DIM,
+        );
+
+        // version chip on the right
+        let vw = 56.0;
+        let vh = 26.0;
+        let vrect = Rect::from_min_size(
+            pos2(right - vw, top + 18.0),
+            vec2(vw, vh),
+        );
+        p.rect_filled(vrect, CornerRadius::same(8), ACCENT_SOFT);
+        p.text(
+            vrect.center(),
+            Align2::CENTER_CENTER,
+            format!(" v{VERSION} "),
+            tk_mono_bold(ppp, 10.0),
+            ACCENT_H,
+        );
+
+        // status chips to the left of the version chip
+        let chips = [&self.chip_zsign, &self.chip_proto, &self.chip_admin];
+        let text_font = tk_ui(ppp, 11.0);
+        let dot_font = tk_ui(ppp, 9.0);
+        let mut widths = [0.0f32; 3];
+        for (i, chip) in chips.iter().enumerate() {
+            let tw = widgets::text_width(ui, &chip.label, text_font.clone());
+            widths[i] = 10.0 + 12.0 + 4.667 + tw + 10.0;
+        }
+        let gap = 8.0;
+        let total = widths[0] + widths[1] + widths[2] + gap * 2.0;
+        let mut x = vrect.left() - 12.0 - total;
+        let ch = 28.0;
+        let y = top + 16.667;
+        for (i, chip) in chips.iter().enumerate() {
+            let r = Rect::from_min_size(pos2(x, y), vec2(widths[i], ch));
+            p.rect_filled(r, CornerRadius::same(9), SURFACE);
+            p.rect_stroke(
+                r,
+                CornerRadius::same(9),
+                Stroke::new(1.0, BORDER),
+                StrokeKind::Inside,
+            );
+            let dot_color = match chip.state {
+                ChipState::Ok => OK,
+                ChipState::Warn => WARN,
+                ChipState::Err => ERR,
+                ChipState::Neutral => MUTED,
+            };
+            let txt_color = if chip.state == ChipState::Ok { TEXT } else { DIM };
+            p.text(
+                pos2(r.left() + 16.0, r.center().y),
+                Align2::CENTER_CENTER,
+                "●",
+                dot_font.clone(),
+                dot_color,
+            );
+            p.text(
+                pos2(r.left() + 26.667, r.center().y),
+                Align2::LEFT_CENTER,
+                &chip.label,
+                text_font.clone(),
+                txt_color,
+            );
+            x += widths[i] + gap;
+        }
+    }
+
+    // ── helpers for state ─────────────────────────────────────────────────
+    fn signed_ready(&self) -> bool {
+        self.signed_ipa.is_some()
+    }
+
+    // ── content ───────────────────────────────────────────────────────────
+    fn draw_content(&mut self, ui: &mut Ui, content: Rect, m: Metrics) {
+        let ppp = ui.ctx().pixels_per_point();
+        let origin = content.min;
+        let left_x = origin.x + SCROLL_LEFT;
+        let right_x = left_x + m.col_w + COL_GAP;
+        let top = origin.y + CARDS_TOP;
+        let bottom_y = origin.y + m.cols_h;
+
+        let caption_font = tk_bold(ppp, 9.0);
+        ui.painter().text(
+            pos2(left_x + 16.0, origin.y + CAPTION_CENTER_Y),
+            Align2::LEFT_CENTER,
+            tr("PREPARE THE APP"),
+            caption_font.clone(),
+            MUTED,
+        );
+        ui.painter().text(
+            pos2(right_x + 16.0, origin.y + CAPTION_CENTER_Y),
+            Align2::LEFT_CENTER,
+            tr("SEND IT TO YOUR APPLE TV"),
+            caption_font,
+            MUTED,
+        );
+
+        // left column
+        let step1 = Rect::from_min_size(pos2(left_x, top), vec2(m.col_w, STEP1_H));
+        self.draw_step1(ui, step1);
+
+        let conn1 = Rect::from_min_size(
+            pos2(left_x + 34.0, step1.bottom()),
+            vec2(2.0, CONNECTOR_H),
+        );
+        ui.painter().rect_filled(conn1, CornerRadius::same(1), BORDER);
+
+        let step2 = Rect::from_min_size(pos2(left_x, conn1.bottom()), vec2(m.col_w, STEP2_H));
+        self.draw_step2(ui, step2);
+
+        let tips_top = step2.bottom() + CARD_GAP;
+        let tips_h = (bottom_y - tips_top).max(TIPS_MIN_H);
+        let tips = Rect::from_min_size(pos2(left_x, tips_top), vec2(m.col_w, tips_h));
+        self.draw_tips(ui, tips);
+
+        // right column
+        let step3 = Rect::from_min_size(pos2(right_x, top), vec2(m.col_w, m.step3_h));
+        self.draw_step3(ui, step3, m.hint.clone(), m.hint_h);
+
+        let conn2 = Rect::from_min_size(
+            pos2(right_x + 34.0, step3.bottom()),
+            vec2(2.0, CONNECTOR_H),
+        );
+        ui.painter().rect_filled(conn2, CornerRadius::same(1), BORDER);
+
+        let step4 = Rect::from_min_size(pos2(right_x, conn2.bottom()), vec2(m.col_w, STEP4_H));
+        self.draw_step4(ui, step4);
+
+        let log_top = step4.bottom() + CARD_GAP;
+        let log_h = (bottom_y - log_top).max(LOG_MIN_H);
+        let log_rect = Rect::from_min_size(pos2(right_x, log_top), vec2(m.col_w, log_h));
+        self.draw_log(ui, log_rect);
+
+        let _ = m.inner_w;
+    }
+
+    fn draw_step1(&mut self, ui: &mut Ui, rect: Rect) {
+        let content = draw_step_card(
+            ui,
+            rect,
+            1,
+            &tr("Select IPA"),
+            &tr("Pick the tvOS app you want to install"),
+            &self.step1,
+        );
+        let picker = Rect::from_min_size(content.min, vec2(content.width(), PICKER_H));
+        let ipa_lbl = tr("IPA");
+        let all_lbl = tr("All files");
+        let filters = [
+            (ipa_lbl.as_str(), &["ipa"][..]),
+            (all_lbl.as_str(), &["*"][..]),
+        ];
+        let label = tr("IPA file");
+        let browse = tr("Browse");
+        if let Some(p) = file_picker(
+            ui,
+            picker,
+            "browse-ipa",
+            &label,
+            self.ipa_path.as_deref(),
+            &browse,
+            &filters,
+        ) {
+            self.ipa_path = Some(p.clone());
+            let mb = std::fs::metadata(&p)
+                .map(|m| m.len() as f64 / 1_048_576.0)
+                .unwrap_or(0.0);
+            self.step1.mark_ok();
+            self.step1.set_status(format!("{mb:.1} MB"), TEXT);
+            let name = Path::new(&p)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.clone());
+            let msg = trf(
+                "IPA: {name} ({size:.1} MB)",
+                &[("name", name), ("size", format!("{mb:.1}"))],
+            );
+            self.log(msg, Level::Info);
+        }
+    }
+
+    fn draw_step2(&mut self, ui: &mut Ui, rect: Rect) {
+        let ppp = ui.ctx().pixels_per_point();
+        let content = draw_step_card(
+            ui,
+            rect,
+            2,
+            &tr("Sign the app"),
+            &tr("Use your Apple certificate and provisioning profile"),
+            &self.step2,
+        );
+        let x = content.left();
+        let w = content.width();
+        let mut y = content.top();
+
+        // .p12 picker
+        let p12_rect = Rect::from_min_size(pos2(x, y), vec2(w, PICKER_H));
+        let p12_lbl = tr("P12");
+        let pfx_lbl = tr("PFX");
+        let all_lbl = tr("All files");
+        let filters = [
+            (p12_lbl.as_str(), &["p12"][..]),
+            (pfx_lbl.as_str(), &["pfx"][..]),
+            (all_lbl.as_str(), &["*"][..]),
+        ];
+        let label = tr("Certificate (.p12)");
+        let browse = tr("Browse");
+        if let Some(p) = file_picker(
+            ui,
+            p12_rect,
+            "browse-p12",
+            &label,
+            self.p12_path.as_deref(),
+            &browse,
+            &filters,
+        ) {
+            self.p12_path = Some(p);
+        }
+        y += PICKER_H + 8.0;
+
+        // password row
+        let pw_label = tr("Password");
+        ui.painter().text(
+            pos2(x + 10.0, y + ROW_H / 2.0),
+            Align2::LEFT_CENTER,
+            pw_label,
+            tk_bold(ppp, 11.0),
+            DIM,
+        );
+        let toggle_w = 60.0;
+        let entry = Rect::from_min_size(
+            pos2(x + 122.0, y),
+            vec2((w - 122.0 - 6.0 - toggle_w).max(40.0), ROW_H),
+        );
+        widgets::box_round(ui, entry, 8, INPUT, BORDER);
+        let hint = tr("leave blank if none");
+        let entry_font = tk_mono(ppp, 12.0);
+        widgets::text_input(
+            ui,
+            entry,
+            "password",
+            &mut self.password,
+            &hint,
+            !self.show_pw,
+            entry_font,
+        );
+        let toggle_rect = Rect::from_min_size(pos2(x + w - toggle_w, y), vec2(toggle_w, ROW_H));
+        let toggle_label = if self.show_pw { tr("Hide") } else { tr("Show") };
+        if widgets::button(
+            ui,
+            toggle_rect,
+            "toggle-pw",
+            &toggle_label,
+            11.0,
+            true,
+            widgets::ghost_look(9),
+        ) {
+            self.show_pw = !self.show_pw;
+        }
+        y += ROW_H + 8.0;
+
+        // provisioning picker
+        let prov_rect = Rect::from_min_size(pos2(x, y), vec2(w, PICKER_H));
+        let prov_lbl = tr("Provisioning");
+        let all_lbl2 = tr("All files");
+        let filters2 = [
+            (prov_lbl.as_str(), &["mobileprovision"][..]),
+            (all_lbl2.as_str(), &["*"][..]),
+        ];
+        let label2 = tr("Provisioning profile");
+        let browse2 = tr("Browse");
+        if let Some(p) = file_picker(
+            ui,
+            prov_rect,
+            "browse-prov",
+            &label2,
+            self.prov_path.as_deref(),
+            &browse2,
+            &filters2,
+        ) {
+            self.prov_path = Some(p);
+        }
+        y += PICKER_H + 8.0;
+
+        // bundle id row
+        let bid_label = tr("Bundle ID");
+        ui.painter().text(
+            pos2(x + 10.0, y + ROW_H / 2.0),
+            Align2::LEFT_CENTER,
+            bid_label,
+            tk_bold(ppp, 11.0),
+            DIM,
+        );
+        let bid_rect = Rect::from_min_size(pos2(x + 122.0, y), vec2((w - 122.0).max(40.0), ROW_H));
+        widgets::box_round(ui, bid_rect, 8, INPUT, BORDER);
+        let bid_hint = tr("com.example.app (optional)");
+        widgets::text_input(
+            ui,
+            bid_rect,
+            "bundle-id",
+            &mut self.bundle_id,
+            &bid_hint,
+            false,
+            tk_mono(ppp, 12.0),
+        );
+        y += ROW_H + 10.0;
+
+        // sign button
+        let sign_rect = Rect::from_min_size(pos2(x, y), vec2(w, 42.0));
+        let sign_label = tr("Sign IPA");
+        if widgets::button(
+            ui,
+            sign_rect,
+            "sign",
+            &sign_label,
+            13.0,
+            !self.busy,
+            widgets::primary_look(10),
+        ) {
+            self.wip_action(&sign_label);
+        }
+    }
+
+    fn draw_step3(&mut self, ui: &mut Ui, rect: Rect, hint: Arc<Galley>, hint_h: f32) {
+        let ppp = ui.ctx().pixels_per_point();
+        let content = draw_step_card(
+            ui,
+            rect,
+            3,
+            &tr("Connect Apple TV"),
+            &tr("Scan, pair with the PIN and open the tunnel"),
+            &self.step3,
+        );
+        let x = content.left();
+        let w = content.width();
+        let mut y = content.top();
+
+        ui.painter().galley(pos2(x, y + 0.667), hint, MUTED);
+        y += hint_h + 10.0;
+
+        // device row
+        let dev_label = tr("Device");
+        ui.painter().text(
+            pos2(x + 2.0, y + ROW_H / 2.0),
+            Align2::LEFT_CENTER,
+            dev_label,
+            tk_bold(ppp, 11.0),
+            DIM,
+        );
+        let dd = Rect::from_min_size(pos2(x + 72.0, y), vec2((w - 72.0).max(60.0), ROW_H));
+        ui.painter().rect_filled(dd, CornerRadius::same(8), INPUT);
+        let arrow_rect = Rect::from_min_max(pos2(dd.right() - ROW_H, dd.top()), dd.max);
+        ui.painter().rect_filled(
+            arrow_rect,
+            CornerRadius {
+                nw: 0,
+                ne: 8,
+                sw: 0,
+                se: 8,
+            },
+            ACCENT,
+        );
+        let placeholder = tr("No devices — click Scan");
+        widgets::text_spaced(
+            ui,
+            pos2(dd.left() + 8.667, dd.center().y + 2.0),
+            Align2::LEFT_CENTER,
+            &placeholder,
+            tk_mono(ppp, 11.0),
+            TEXT,
+            0.1333,
+        );
+        // CustomTkinter's round-capped chevron.
+        let cx = dd.right() - 16.667;
+        let cy = dd.center().y + 0.333;
+        let half = 5.667;
+        let rise = 2.267;
+        let p1 = pos2(cx - half, cy - rise);
+        let p2 = pos2(cx, cy + rise);
+        let p3 = pos2(cx + half, cy - rise);
+        let stroke = Stroke::new(4.0, TEXT);
+        ui.painter().line_segment([p1, p2], stroke);
+        ui.painter().line_segment([p2, p3], stroke);
+        for pt in [p1, p2, p3] {
+            ui.painter().circle_filled(pt, 2.0, TEXT);
+        }
+        y += ROW_H + 10.0;
+
+        // scan / pair
+        let total_phys = ((w - BUTTON_GAP) * ppp).round();
+        let scan_phys = (total_phys / 2.0).floor();
+        let scan_w = scan_phys / ppp;
+        let pair_w = (total_phys - scan_phys) / ppp;
+        let scan_rect = Rect::from_min_size(pos2(x, y), vec2(scan_w, ROW_H));
+        let scan_label = tr("1. Scan");
+        if widgets::button(
+            ui,
+            scan_rect,
+            "scan",
+            &scan_label,
+            12.0,
+            !self.busy,
+            widgets::ghost_look(9),
+        ) {
+            self.wip_action(&scan_label);
+        }
+        let pair_rect = Rect::from_min_size(pos2(x + scan_w + BUTTON_GAP, y), vec2(pair_w, ROW_H));
+        let pair_label = tr("2. Pair");
+        if widgets::button(
+            ui,
+            pair_rect,
+            "pair",
+            &pair_label,
+            12.0,
+            false,
+            widgets::ghost_look(9),
+        ) {
+            // enabled again once scanning finds devices (next phase)
+        }
+        y += ROW_H + 8.0;
+
+        // tunnel
+        let tun_rect = Rect::from_min_size(pos2(x, y), vec2(w, ROW_H));
+        let tun_label = tr("3. Start Tunnel");
+        if widgets::button(
+            ui,
+            tun_rect,
+            "tunnel",
+            &tun_label,
+            12.0,
+            false,
+            widgets::primary_look(10),
+        ) {
+            // enabled once a device is selected (next phase)
+        }
+    }
+
+    fn draw_step4(&mut self, ui: &mut Ui, rect: Rect) {
+        let content = draw_step_card(
+            ui,
+            rect,
+            4,
+            &tr("Install to Apple TV"),
+            &tr("Send the signed app over the tunnel"),
+            &self.step4,
+        );
+        let btn = Rect::from_min_size(content.min, vec2(content.width(), 46.0));
+        let label = tr("Install App");
+        if widgets::button(
+            ui,
+            btn,
+            "install",
+            &label,
+            15.0,
+            self.signed_ready(),
+            widgets::primary_look(10),
+        ) {
+            self.wip_action(&label);
+        }
+    }
+
+    fn draw_tips(&self, ui: &Ui, rect: Rect) {
+        let ppp = ui.ctx().pixels_per_point();
+        paint_plain_card(ui, rect);
+        let p = ui.painter();
+        p.text(
+            pos2(rect.left() + 16.0, rect.top() + 17.0),
+            Align2::LEFT_CENTER,
+            tr("GOOD TO KNOW"),
+            tk_bold(ppp, 9.0),
+            MUTED,
+        );
+        let items = [
+            tr("Signed apps go to ~/ATVLoader"),
+            tr("Pair again every session"),
+            tr("Run as administrator for the tunnel"),
+            tr("Everything stays local"),
+        ];
+        for (i, item) in items.iter().enumerate() {
+            p.text(
+                pos2(rect.left() + 16.0, rect.top() + 39.0 + i as f32 * 20.0),
+                Align2::LEFT_CENTER,
+                format!("·  {item}"),
+                tk_ui(ppp, 10.0),
+                DIM,
+            );
+        }
+    }
+
+    fn draw_log(&mut self, ui: &mut Ui, rect: Rect) {
+        let ppp = ui.ctx().pixels_per_point();
+        paint_plain_card(ui, rect);
+
+        ui.painter().text(
+            pos2(rect.left() + 14.0, rect.top() + 24.0),
+            Align2::LEFT_CENTER,
+            tr("ACTIVITY"),
+            tk_bold(ppp, 10.0),
+            MUTED,
+        );
+        let clear_rect = Rect::from_min_size(
+            pos2(rect.right() - 14.0 - 54.0, rect.top() + 12.667),
+            vec2(54.0, 22.0),
+        );
+        let clear_look = widgets::ButtonLook {
+            bg: Color32::TRANSPARENT,
+            hover: SURFACE_ALT,
+            fg: DIM,
+            border: None,
+            disabled_bg: Color32::TRANSPARENT,
+            disabled_fg: MUTED,
+            radius: 6,
+        };
+        let clear_label = tr("Clear");
+        if widgets::button_regular(ui, clear_rect, "clear-log", &clear_label, 10.0, true, clear_look)
+        {
+            self.logs.clear();
+        }
+
+        let text_rect = Rect::from_min_max(
+            pos2(rect.left() + 10.0, rect.top() + 40.0),
+            pos2(rect.right() - 10.0, rect.bottom() - 10.0),
+        );
+        ui.painter()
+            .rect_filled(text_rect, CornerRadius::same(10), BG);
+
+        let cp = ui.painter().with_clip_rect(text_rect);
+        // Tk Text keeps 10px CTk padding plus 1px border/padx on each side.
+        let ox = text_rect.left() + 11.333;
+        let oy = text_rect.top() + 13.333;
+        let max_w = (text_rect.width() - 20.0 - 2.667).max(40.0);
+        let avail_h = (text_rect.height() - 24.667).max(10.0);
+
+        let time_font = tk_mono(ppp, 11.0);
+        let mut layouts: Vec<Arc<Galley>> = Vec::with_capacity(self.logs.len());
+        let mut total = 0.0f32;
+        for entry in &self.logs {
+            let color = match entry.level {
+                Level::Info => DIM,
+                Level::Success => OK,
+                Level::Warning => WARN,
+                Level::Error => ERR,
+            };
+            let prefix = match entry.level {
+                Level::Info => "›",
+                Level::Success => "✓",
+                Level::Warning => "⚠",
+                Level::Error => "✗",
+            };
+            let mut job = LayoutJob::default();
+            job.wrap.max_width = max_w;
+            job.append(
+                &format!("  {}  ", entry.time),
+                0.0,
+                TextFormat {
+                    font_id: time_font.clone(),
+                    color: MUTED,
+                    extra_letter_spacing: 0.1333,
+                    line_height: Some(LOG_LINE_H),
+                    ..Default::default()
+                },
+            );
+            job.append(
+                &format!("{prefix}  {}", entry.text),
+                0.0,
+                TextFormat {
+                    font_id: time_font.clone(),
+                    color,
+                    extra_letter_spacing: 0.1333,
+                    line_height: Some(LOG_LINE_H),
+                    ..Default::default()
+                },
+            );
+            let galley = cp.layout_job(job);
+            total += galley.size().y;
+            layouts.push(galley);
+        }
+        let mut y = if total > avail_h {
+            oy + (avail_h - total)
+        } else {
+            oy
+        };
+        for galley in layouts {
+            let h = galley.size().y;
+            cp.galley(pos2(ox, y), galley, DIM);
+            y += h;
+        }
+    }
+}
+
+impl eframe::App for AtvApp {
+    fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // progress bar panel at the bottom
+        egui::Panel::bottom("progress_panel")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new().fill(BG).inner_margin(Margin {
+                    left: 24,
+                    right: 24,
+                    top: 8,
+                    bottom: 8,
+                }),
+            )
+            .show(root_ui, |ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(rect, CornerRadius::same(2), SURFACE_ALT);
+                if self.busy {
+                    let t = ui.input(|i| i.time) as f32;
+                    let seg = rect.width() * 0.32;
+                    let phase = (t * 0.8).fract();
+                    let x = rect.left()
+                        + (rect.width() - seg)
+                            * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos());
+                    let bar =
+                        Rect::from_min_size(pos2(x, rect.top()), vec2(seg, rect.height()));
+                    p.rect_filled(bar, CornerRadius::same(2), ACCENT);
+                    ui.ctx().request_repaint();
+                } else {
+                    // CustomTkinter keeps a rounded accent cap visible at value 0.
+                    let cap =
+                        Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()));
+                    p.rect_filled(cap, CornerRadius::same(1), ACCENT);
+                }
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BG))
+            .show(root_ui, |ui| {
+                let w = ui.available_width();
+                let (hdr_rect, _) =
+                    ui.allocate_exact_size(vec2(w, HEADER_TOTAL_H), Sense::hover());
+                self.draw_header(ui, hdr_rect);
+
+                egui::ScrollArea::vertical()
+                    .id_salt("content_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let ppp = ui.ctx().pixels_per_point();
+                        let content_w = (w - SCROLL_LEFT - SCROLL_RIGHT).max(200.0);
+                        let col_w = ((content_w - COL_GAP) / 2.0).max(150.0);
+                        let inner_w = (col_w - CARD_PAD_L - CARD_PAD_R).max(100.0);
+
+                        let hint_text = tr(
+                            "Pair every session. On Apple TV: Settings → Remotes and Devices → Remote App and Devices.",
+                        );
+                        let mut job = LayoutJob::default();
+                        job.wrap.max_width = (inner_w - 4.0).max(160.0);
+                        job.append(
+                            &hint_text,
+                            0.0,
+                            TextFormat {
+                                font_id: tk_ui(ppp, 10.0),
+                                color: MUTED,
+                                line_height: Some(HINT_LINE_H),
+                                ..Default::default()
+                            },
+                        );
+                        let hint_galley = ui.painter().layout_job(job);
+                        let hint_h =
+                            hint_galley.rows.len().max(1) as f32 * HINT_LINE_H + HINT_PAD;
+                        let step3_h = CARD_CONTENT_TOP
+                            + hint_h
+                            + 10.0
+                            + ROW_H
+                            + 10.0
+                            + ROW_H
+                            + 8.0
+                            + ROW_H
+                            + CARD_CONTENT_BOTTOM;
+                        let left_fixed = STEP1_H + CONNECTOR_H + STEP2_H + CARD_GAP + TIPS_MIN_H;
+                        let right_fixed = step3_h + CONNECTOR_H + STEP4_H + CARD_GAP + LOG_MIN_H;
+                        let cards_stack_h = left_fixed.max(right_fixed);
+                        let cols_h = CARDS_TOP + cards_stack_h;
+                        let content_h = cols_h;
+
+                        ui.add_space(CONTENT_TOP_PAD);
+                        let (content_rect, _) =
+                            ui.allocate_exact_size(vec2(w, content_h), Sense::hover());
+                        let metrics = Metrics {
+                            col_w,
+                            inner_w,
+                            hint: hint_galley,
+                            hint_h,
+                            step3_h,
+                            cols_h,
+                        };
+                        self.draw_content(ui, content_rect, metrics);
+                    });
+            });
+    }
+}
+
+fn paint_plain_card(ui: &Ui, rect: Rect) {
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(CARD_RADIUS), SURFACE);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(CARD_RADIUS),
+        Stroke::new(1.0, BORDER),
+        StrokeKind::Inside,
+    );
+}
+
+fn paint_step_card(ui: &Ui, rect: Rect, mark: Mark) {
+    let ppp = ui.ctx().pixels_per_point();
+    let accent = match mark {
+        Mark::Ok => OK,
+        Mark::Err => ERR,
+        Mark::Idle => ACCENT,
+    };
+    let p = ui.painter();
+    // CustomTkinter renders StepCards square with no visible border; only the
+    // left accent bar shows (2 physical pixels in the real app).
+    p.rect_filled(rect, CornerRadius::ZERO, SURFACE);
+    let stripe = Rect::from_min_size(rect.min, vec2(2.0 / ppp, rect.height()));
+    p.rect_filled(stripe, CornerRadius::ZERO, accent);
+}
+
+fn draw_step_card(
+    ui: &Ui,
+    rect: Rect,
+    num: u32,
+    title: &str,
+    subtitle: &str,
+    step: &StepState,
+) -> Rect {
+    let ppp = ui.ctx().pixels_per_point();
+    paint_step_card(ui, rect, step.mark);
+    let p = ui.painter();
+    let head_top = rect.top() + CARD_HEAD_TOP;
+    let left = rect.left() + CARD_PAD_L;
+
+    let badge = Rect::from_min_size(pos2(left, head_top + 2.667), vec2(36.0, 30.0));
+    let (badge_bg, badge_fg, badge_txt) = match step.mark {
+        Mark::Ok => (OK, OK_INK, "✓".to_string()),
+        Mark::Err => (ERR, ERR_INK, "✕".to_string()),
+        Mark::Idle => (ACCENT_SOFT, TEXT, num.to_string()),
+    };
+    p.rect_filled(badge, CornerRadius::same(15), badge_bg);
+    p.text(
+        badge.center(),
+        Align2::CENTER_CENTER,
+        badge_txt,
+        tk_bold(ppp, 12.0),
+        badge_fg,
+    );
+
+    let tx = left + 48.0;
+    p.text(
+        pos2(tx, head_top + 10.333),
+        Align2::LEFT_CENTER,
+        title,
+        tk_bold(ppp, 14.0),
+        TEXT,
+    );
+    if !subtitle.is_empty() {
+        p.text(
+            pos2(tx, head_top + 28.0),
+            Align2::LEFT_CENTER,
+            subtitle,
+            tk_ui(ppp, 10.0),
+            MUTED,
+        );
+    }
+
+    let (status_text, status_color, status_bg) = match &step.status {
+        None => (tr("WAITING"), MUTED, SURFACE_ALT),
+        Some((text, color)) => {
+            let bg = if *color == OK {
+                OK_SOFT
+            } else if *color == WARN {
+                WARN_SOFT
+            } else if *color == ERR {
+                ERR_SOFT
+            } else {
+                SURFACE_ALT
+            };
+            (text.clone(), *color, bg)
+        }
+    };
+    let padded = format!("  {status_text}  ");
+    let status_font = tk_bold(ppp, 9.0);
+    let tw = widgets::text_width(ui, &padded, status_font.clone());
+    let chip_w = (tw + 16.0).max(24.0);
+    let chip = Rect::from_min_size(
+        pos2(rect.right() - CARD_PAD_R - chip_w, head_top + 6.667),
+        vec2(chip_w, 22.0),
+    );
+    p.rect_filled(chip, CornerRadius::same(8), status_bg);
+    p.text(
+        chip.center(),
+        Align2::CENTER_CENTER,
+        padded,
+        status_font,
+        status_color,
+    );
+
+    Rect::from_min_max(
+        pos2(left, rect.top() + CARD_CONTENT_TOP),
+        pos2(rect.right() - CARD_PAD_R, rect.bottom() - CARD_CONTENT_BOTTOM),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_picker(
+    ui: &Ui,
+    rect: Rect,
+    id_salt: &str,
+    label: &str,
+    path: Option<&str>,
+    browse_label: &str,
+    filters: &[(&str, &[&str])],
+) -> Option<String> {
+    let ppp = ui.ctx().pixels_per_point();
+    let selected = path.is_some();
+    widgets::box_round(ui, rect, 10, INPUT, if selected { OK } else { BORDER });
+    let p = ui.painter();
+    p.text(
+        pos2(rect.left() + 12.0, rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        label,
+        tk_bold(ppp, 11.0),
+        if selected { OK } else { DIM },
+    );
+    let path_font = tk_mono(ppp, 11.0);
+    let char_w = ((widgets::text_width(ui, "0", path_font.clone()) * ppp).round() / ppp).max(1.0);
+    let budget = (((rect.width() - 128.0) / char_w).floor() as usize).max(14);
+    let (shown, color) = match path {
+        Some(pth) => (widgets::short_path(pth, budget), TEXT),
+        None => (tr("No file selected"), MUTED),
+    };
+    widgets::text_spaced(
+        ui,
+        pos2(rect.left() + 12.0, rect.top() + 35.0),
+        Align2::LEFT_CENTER,
+        &shown,
+        path_font,
+        color,
+        0.1333,
+    );
+    let btn = Rect::from_min_size(
+        pos2(rect.right() - 8.0 - 84.0, rect.top() + 8.667),
+        vec2(84.0, 32.0),
+    );
+    if widgets::button(ui, btn, id_salt, browse_label, 11.0, true, widgets::ghost_look(9)) {
+        let mut dlg = rfd::FileDialog::new().set_title(label);
+        for (name, exts) in filters {
+            dlg = dlg.add_filter(*name, exts);
+        }
+        return dlg.pick_file().map(|p| p.to_string_lossy().into_owned());
+    }
+    None
+}
+
+fn find_zsign() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    candidates.push(exe_dir.join("zsign.exe"));
+    candidates.push(exe_dir.join("bin").join("zsign.exe"));
+    // development convenience: walk up to the repository root
+    let mut dir = exe_dir;
+    for _ in 0..4 {
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.join("zsign.exe"));
+            dir = parent;
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("zsign.exe"));
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for entry in std::env::split_paths(&paths) {
+            candidates.push(entry.join("zsign.exe"));
+        }
+    }
+    candidates.into_iter().find(|c| c.is_file())
+}
+
+#[allow(dead_code)]
+fn run_reset(step: &mut StepState) {
+    step.reset();
+    let _ = step.mark_err();
+}

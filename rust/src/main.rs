@@ -1,7 +1,32 @@
-//! ATVLoader — native Rust port (work in progress).
-//!
-//! The Python app at the repository root stays untouched as the reference.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-fn main() {
-    println!("ATVLoader (Rust port) {}", env!("CARGO_PKG_VERSION"));
+mod app;
+mod i18n;
+mod theme;
+mod widgets;
+
+fn main() -> eframe::Result {
+    let (rgba, w, h) = theme::icon_rgba(256);
+    let icon = eframe::egui::IconData {
+        rgba,
+        width: w,
+        height: h,
+    };
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("ATVLoader")
+            .with_inner_size([1040.0, 710.0])
+            .with_min_inner_size([840.0, 620.0])
+            .with_icon(icon),
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "ATVLoader",
+        options,
+        Box::new(|cc| {
+            theme::install(&cc.egui_ctx);
+            Ok(Box::new(app::AtvApp::new(cc)))
+        }),
+    )
 }
