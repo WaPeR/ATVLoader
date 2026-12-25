@@ -34,7 +34,9 @@ const ES_EXTRA: &[(&str, &str)] = &[
     ),
     ("Stage: {status}", "Fase: {status}"),
     ("WIP", "EN CURSO"),
-    ("protocol", "protocolo"),
+    ("native", "nativo"),
+    ("administrator", "administrador"),
+    ("not administrator", "sin administrador"),
     ("Port pending — coming in a later phase", "Pendiente de portar — llegará en una fase posterior"),
     (
         "Native protocol stack: pending port (next phase)",

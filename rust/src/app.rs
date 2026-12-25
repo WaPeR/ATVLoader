@@ -260,8 +260,8 @@ impl AtvApp {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             chip_zsign: Chip::new("zsign", ChipState::Neutral),
-            chip_proto: Chip::new("protocol", ChipState::Neutral),
-            chip_admin: Chip::new("admin", ChipState::Neutral),
+            chip_proto: Chip::new("native", ChipState::Neutral),
+            chip_admin: Chip::new("administrator", ChipState::Neutral),
             step1: StepState::new(),
             step2: StepState::new(),
             step3: StepState::new(),
@@ -287,7 +287,7 @@ impl AtvApp {
             }
         }
 
-        self.chip_proto = Chip::new(tr("protocol"), ChipState::Ok);
+        self.chip_proto = Chip::new(tr("native"), ChipState::Ok);
         self.log(tr("Native protocol stack: ready"), Level::Info);
 
         self.log(
@@ -295,10 +295,10 @@ impl AtvApp {
             Level::Info,
         );
         if widgets::is_admin() {
-            self.chip_admin = Chip::new("admin", ChipState::Ok);
+            self.chip_admin = Chip::new(tr("administrator"), ChipState::Ok);
             self.log(tr("Running as Administrator ✓"), Level::Success);
         } else {
-            self.chip_admin = Chip::new(tr("not admin"), ChipState::Err);
+            self.chip_admin = Chip::new(tr("not administrator"), ChipState::Err);
             self.log(
                 tr("NOT running as admin — tunnel step will fail! Restart as admin."),
                 Level::Warning,
@@ -1516,7 +1516,7 @@ impl AtvApp {
             "tunnel",
             &tun_label,
             12.0,
-            self.selected_device.is_some() && !self.busy,
+            paired && !self.busy,
             tun_look,
         ) {
             let ctx = ui.ctx().clone();
