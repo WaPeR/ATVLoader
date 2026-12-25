@@ -69,7 +69,7 @@ fn main() {
     let manifest_path = out_dir.join("atvloader.manifest");
     let manifest = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.3.0.0" processorArchitecture="*" name="ATVLoader" type="win32"/>
+  <assemblyIdentity version="1.5.0.0" processorArchitecture="*" name="ATVLoader" type="win32"/>
   <description>ATVLoader</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -110,8 +110,8 @@ fn main() {
     let rc_content = format!(
         "{manifest_line}1 ICON \"{icon_escaped}\"\n\
          1 VERSIONINFO\n\
-         FILEVERSION 1,3,0,0\n\
-         PRODUCTVERSION 1,3,0,0\n\
+         FILEVERSION 1,5,0,0\n\
+         PRODUCTVERSION 1,5,0,0\n\
          FILEFLAGSMASK 0x3fL\n\
          FILEFLAGS 0x0L\n\
          FILEOS 0x40004L\n\
@@ -124,11 +124,11 @@ fn main() {
              BEGIN\n\
                VALUE \"CompanyName\", \"WaPeR\"\n\
                VALUE \"FileDescription\", \"ATVLoader\"\n\
-               VALUE \"FileVersion\", \"1.3.0.0\"\n\
+               VALUE \"FileVersion\", \"1.5.0.0\"\n\
                VALUE \"InternalName\", \"ATVLoader\"\n\
                VALUE \"OriginalFilename\", \"ATVLoader.exe\"\n\
                VALUE \"ProductName\", \"ATVLoader\"\n\
-               VALUE \"ProductVersion\", \"1.3\"\n\
+               VALUE \"ProductVersion\", \"1.5\"\n\
              END\n\
            END\n\
            BLOCK \"VarFileInfo\"\n\

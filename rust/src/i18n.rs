@@ -50,6 +50,13 @@ const ES_EXTRA: &[(&str, &str)] = &[
         "No se encontró el servicio del túnel: ¿está emparejado el Apple TV?",
     ),
     ("Tunnel closed", "Túnel cerrado"),
+    ("SESSION", "SESIÓN"),
+    ("Tunnel", "Túnel"),
+    ("Signed app", "App firmada"),
+    ("Output", "Salida"),
+    ("1. Scan ✓", "1. Escanear ✓"),
+    ("2. Paired ✓", "2. Emparejado ✓"),
+    ("3. Tunnel Active ✓", "3. Túnel activo ✓"),
 ];
 
 fn detect_language() -> &'static str {

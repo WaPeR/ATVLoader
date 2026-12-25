@@ -1,4 +1,4 @@
-# ATVLoader — puerto nativo en Rust
+# ATVLoader — puerto nativo en Rust (v1.5)
 
 Este directorio contiene el puerto nativo de ATVLoader (rama `rust-port`). Genera un único
 `ATVLoader.exe` que no necesita Python, `pymobiledevice3`, `zsign.exe` externo ni `wintun.dll`
@@ -12,6 +12,8 @@ externo en tiempo de ejecución.
 - Descubrimiento mDNS, emparejamiento RemotePairing (PIN, SRP-6a, Pair-Verify), túnel
   RemotePairing + TLS-PSK + Wintun y cliente RSD/RemoteXPC, todo en Rust.
 - Instalación nativa de la IPA firmada mediante `StreamingZipConduit` sobre el mismo túnel.
+- El túnel filtra el ruido multicast/IPv4 del host y envía un keepalive ICMPv6 cuando está
+  inactivo, para que la conexión RSD siga respondiendo aunque se tarde en instalar.
 - Si no se ejecuta como administrador, al arrancar pide elevación UAC y se relanza elevado
   (`ShellExecuteExW` con `runas`) para poder crear la interfaz Wintun.
 

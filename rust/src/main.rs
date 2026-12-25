@@ -161,13 +161,30 @@ fn main() -> eframe::Result {
                 }
             });
         write_log("== selftest start ==");
-        match tunnel::start_tunnel(&ip, &id, progress) {
+        // Reproduce the GUI flow: the tunnel is built on a worker thread and
+        // handed to the UI thread, which keeps it alive during installation.
+        let progress_thread = progress.clone();
+        let (tx_tunnel, rx_tunnel) =
+            std::sync::mpsc::channel::<Result<(tunnel::Tunnel, tunnel::TunnelInfo), String>>();
+        std::thread::spawn(move || {
+            let result = tunnel::start_tunnel(&ip, &id, progress_thread);
+            let _ = tx_tunnel.send(result);
+        });
+        let tunnel_result = rx_tunnel
+            .recv()
+            .unwrap_or_else(|_| Err("tunnel worker stopped".to_string()));
+        match tunnel_result {
             Ok((_tun, info)) => {
                 write_log(&format!(
                     "READY addr={} port={}",
                     info.rsd_address, info.rsd_port
                 ));
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                let wait_ms = std::env::var("ATVLOADER_SELFTEST_WAIT_MS")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(300);
+                write_log(&format!("WAIT {wait_ms} ms"));
+                std::thread::sleep(std::time::Duration::from_millis(wait_ms));
                 if let Some(ipa) = selftest_install {
                     let log_path3 = log_path.clone();
                     let install_progress = move |event: install::InstallEvent| {

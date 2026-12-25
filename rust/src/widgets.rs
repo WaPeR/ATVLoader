@@ -53,6 +53,15 @@ pub fn ghost_look(radius: u8) -> ButtonLook {
     }
 }
 
+/// Completed-step variant of the ghost button: green text and green border.
+pub fn success_look(radius: u8) -> ButtonLook {
+    ButtonLook {
+        fg: OK,
+        border: Some(OK),
+        ..ghost_look(radius)
+    }
+}
+
 /// Draw and interact with a CTk-style bold button. Returns true when clicked.
 pub fn button(
     ui: &Ui,

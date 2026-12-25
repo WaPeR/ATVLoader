@@ -18,7 +18,7 @@ use crate::tunnel::{self, Tunnel, TunnelInfo};
 use crate::widgets;
 use crate::zsign;
 
-pub const VERSION: &str = "1.3";
+pub const VERSION: &str = "1.5";
 
 // Geometry calibrated against the live Python app at 150% (logical px @ 100%
 // DPI; multiplied by pixels_per_point on screen).
@@ -44,7 +44,7 @@ const STEP1_H: f32 = 114.667;
 const STEP2_H: f32 = 308.667;
 const STEP4_H: f32 = 110.667;
 const CONNECTOR_H: f32 = 10.0;
-const TIPS_MIN_H: f32 = 110.0;
+const SESSION_MIN_H: f32 = 110.0;
 const LOG_MIN_H: f32 = 200.0;
 const HINT_LINE_H: f32 = 13.333;
 const HINT_PAD: f32 = 1.333;
@@ -111,7 +111,7 @@ impl Chip {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Level {
     Info,
     Success,
@@ -198,6 +198,7 @@ pub struct AtvApp {
     installing: bool,
     install_rx: Option<mpsc::Receiver<InstallMsg>>,
     install_progress: Option<f32>,
+    log_file: Option<PathBuf>,
     chip_zsign: Chip,
     chip_proto: Chip,
     chip_admin: Chip,
@@ -255,6 +256,9 @@ impl AtvApp {
             installing: false,
             install_rx: None,
             install_progress: None,
+            log_file: std::env::var_os("ATVLOADER_LOG_FILE")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             chip_zsign: Chip::new("zsign", ChipState::Neutral),
             chip_proto: Chip::new("protocol", ChipState::Neutral),
             chip_admin: Chip::new("admin", ChipState::Neutral),
@@ -307,11 +311,19 @@ impl AtvApp {
     }
 
     fn log(&mut self, text: impl Into<String>, level: Level) {
-        self.logs.push(LogEntry {
-            time: widgets::local_hms(),
-            text: text.into(),
-            level,
-        });
+        let text = text.into();
+        let time = widgets::local_hms();
+        if let Some(path) = &self.log_file {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(file, "{time} [{level:?}] {text}");
+            }
+        }
+        self.logs.push(LogEntry { time, text, level });
     }
 
     #[allow(dead_code)]
@@ -469,9 +481,9 @@ impl AtvApp {
         self.draw_step2(ui, step2);
 
         let tips_top = step2.bottom() + CARD_GAP;
-        let tips_h = (bottom_y - tips_top).max(TIPS_MIN_H);
-        let tips = Rect::from_min_size(pos2(left_x, tips_top), vec2(m.col_w, tips_h));
-        self.draw_tips(ui, tips);
+        let session_h = (bottom_y - tips_top).max(SESSION_MIN_H);
+        let session = Rect::from_min_size(pos2(left_x, tips_top), vec2(m.col_w, session_h));
+        self.draw_session(ui, session);
 
         // right column
         let step3 = Rect::from_min_size(pos2(right_x, top), vec2(m.col_w, m.step3_h));
@@ -1068,25 +1080,34 @@ impl AtvApp {
                                 Level::Success,
                             );
                             self.log(tr("Tunnel active"), Level::Success);
+                            // Keep the receiver alive: the data-plane threads
+                            // still report progress/errors through it, and its
+                            // disconnect signals that the tunnel has died.
+                            keep = true;
                         }
                         Err(err) => {
                             self.step3.set_status(tr("Tunnel failed"), ERR);
                             self.log(err, Level::Error);
+                            keep = false;
                         }
                     }
-                    keep = false;
                     break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.tunneling = false;
                     self.busy = false;
-                    self.tunnel = None;
-                    self.rsd_address = None;
-                    self.rsd_port = None;
-                    self.step3.mark_err();
-                    self.step3.set_status(tr("Tunnel failed"), ERR);
-                    self.log(tr("Tunnel closed unexpectedly"), Level::Error);
+                    if self.tunnel.is_some() || self.rsd_address.is_some() {
+                        self.tunnel = None;
+                        self.rsd_address = None;
+                        self.rsd_port = None;
+                        self.step3.mark_err();
+                        self.step3.set_status(tr("Tunnel failed"), ERR);
+                        self.log(tr("Tunnel closed"), Level::Error);
+                    } else {
+                        self.step3.set_status(tr("Tunnel failed"), ERR);
+                        self.log(tr("Tunnel closed unexpectedly"), Level::Error);
+                    }
                     keep = false;
                     break;
                 }
@@ -1095,6 +1116,24 @@ impl AtvApp {
         if keep {
             self.tunnel_rx = Some(rx);
         }
+    }
+
+    fn check_tunnel_health(&mut self) {
+        let dead = self
+            .tunnel
+            .as_ref()
+            .map(|tunnel| !tunnel.is_alive())
+            .unwrap_or(false);
+        if !dead {
+            return;
+        }
+        self.tunnel = None;
+        self.tunnel_rx = None;
+        self.rsd_address = None;
+        self.rsd_port = None;
+        self.step3.mark_err();
+        self.step3.set_status(tr("Tunnel failed"), ERR);
+        self.log(tr("Tunnel closed"), Level::Error);
     }
 
     fn start_install(&mut self, ctx: &egui::Context) {
@@ -1177,7 +1216,7 @@ impl AtvApp {
                     match result {
                         Ok(()) => {
                             self.step4.mark_ok();
-                            self.step4.set_status(tr("Installed V"), OK);
+                            self.step4.set_status(tr("Installed ✓"), OK);
                             self.log(tr("App installed!"), Level::Success);
                             self.log(tr("Check your Apple TV!"), Level::Success);
                         }
@@ -1399,10 +1438,18 @@ impl AtvApp {
         let scan_w = scan_phys / ppp;
         let pair_w = (total_phys - scan_phys) / ppp;
         let scan_rect = Rect::from_min_size(pos2(x, y), vec2(scan_w, ROW_H));
+        let scan_done = self.scanned && !self.devices.is_empty();
         let scan_label = if self.scanning {
             tr("Scanning...")
+        } else if scan_done {
+            tr("1. Scan ✓")
         } else {
             tr("1. Scan")
+        };
+        let scan_look = if scan_done && !self.scanning {
+            widgets::success_look(9)
+        } else {
+            widgets::ghost_look(9)
         };
         if widgets::button(
             ui,
@@ -1411,7 +1458,7 @@ impl AtvApp {
             &scan_label,
             12.0,
             !self.busy,
-            widgets::ghost_look(9),
+            scan_look,
         ) {
             let ctx = ui.ctx().clone();
             self.start_scan(&ctx);
@@ -1425,16 +1472,12 @@ impl AtvApp {
         let pair_label = if self.pairing {
             tr("Pairing...")
         } else if paired {
-            tr("Paired ✓")
+            tr("2. Paired ✓")
         } else {
             tr("2. Pair")
         };
         let pair_look = if paired && !self.pairing {
-            widgets::ButtonLook {
-                fg: OK,
-                border: Some(OK),
-                ..widgets::ghost_look(9)
-            }
+            widgets::success_look(9)
         } else {
             widgets::ghost_look(9)
         };
@@ -1458,22 +1501,14 @@ impl AtvApp {
         let tun_label = if self.tunneling {
             tr("Starting...")
         } else if tunnel_active {
-            tr("Tunnel Active ✓")
+            tr("3. Tunnel Active ✓")
         } else {
             tr("3. Start Tunnel")
         };
         let tun_look = if tunnel_active && !self.tunneling {
-            widgets::ButtonLook {
-                bg: OK,
-                hover: OK,
-                fg: OK_INK,
-                border: None,
-                disabled_bg: ACCENT_SOFT,
-                disabled_fg: DIM,
-                radius: 10,
-            }
+            widgets::success_look(9)
         } else {
-            widgets::primary_look(10)
+            widgets::primary_look(9)
         };
         if widgets::button(
             ui,
@@ -1518,30 +1553,86 @@ impl AtvApp {
         }
     }
 
-    fn draw_tips(&self, ui: &Ui, rect: Rect) {
+    fn draw_session(&self, ui: &Ui, rect: Rect) {
         let ppp = ui.ctx().pixels_per_point();
         paint_plain_card(ui, rect);
         let p = ui.painter();
         p.text(
             pos2(rect.left() + 16.0, rect.top() + 17.0),
             Align2::LEFT_CENTER,
-            tr("GOOD TO KNOW"),
+            tr("SESSION"),
             tk_bold(ppp, 9.0),
             MUTED,
         );
-        let items = [
-            tr("Signed apps go to ~/ATVLoader"),
-            tr("Pair again every session"),
-            tr("Run as administrator for the tunnel"),
-            tr("Everything stays local"),
+
+        let device = self
+            .selected_device
+            .and_then(|idx| self.devices.get(idx))
+            .map(|d| format!("{}  ({})", d.name, d.address))
+            .unwrap_or_else(|| "—".to_string());
+        let tunnel = match (&self.rsd_address, self.rsd_port) {
+            (Some(addr), Some(port)) => format!("[{addr}]:{port}"),
+            _ => "—".to_string(),
+        };
+        let signed = self
+            .signed_ipa
+            .as_deref()
+            .and_then(|path| Path::new(path).file_name())
+            .map(|name| widgets::short_path(&name.to_string_lossy(), 42))
+            .unwrap_or_else(|| "—".to_string());
+        let output = widgets::short_path(&self.output_dir.display().to_string(), 42);
+        let rows = [
+            (
+                tr("Device"),
+                device,
+                if self.selected_device.is_some() {
+                    TEXT
+                } else {
+                    MUTED
+                },
+            ),
+            (
+                tr("Tunnel"),
+                tunnel,
+                if self.rsd_address.is_some() {
+                    OK
+                } else {
+                    MUTED
+                },
+            ),
+            (
+                tr("Signed app"),
+                signed,
+                if self.signed_ipa.is_some() {
+                    TEXT
+                } else {
+                    MUTED
+                },
+            ),
+            (tr("Output"), output, DIM),
         ];
-        for (i, item) in items.iter().enumerate() {
+        let label_font = tk_bold(ppp, 9.0);
+        let value_font = tk_mono(ppp, 10.0);
+        let value_x = rect.left() + 96.0;
+        for (i, (label, value, color)) in rows.iter().enumerate() {
+            let y = rect.top() + 39.0 + i as f32 * 19.0;
             p.text(
-                pos2(rect.left() + 16.0, rect.top() + 39.0 + i as f32 * 20.0),
+                pos2(rect.left() + 16.0, y),
                 Align2::LEFT_CENTER,
-                format!("·  {item}"),
-                tk_ui(ppp, 10.0),
+                label.as_str(),
+                label_font.clone(),
                 DIM,
+            );
+            let clip = Rect::from_min_max(
+                pos2(value_x, y - 9.0),
+                pos2(rect.right() - 12.0, y + 9.0),
+            );
+            p.with_clip_rect(clip).text(
+                pos2(value_x, y),
+                Align2::LEFT_CENTER,
+                value.as_str(),
+                value_font.clone(),
+                *color,
             );
         }
     }
@@ -1799,6 +1890,7 @@ impl eframe::App for AtvApp {
         self.poll_scan();
         self.poll_pair();
         self.poll_tunnel();
+        self.check_tunnel_health();
         self.poll_install();
         // progress bar panel at the bottom
         egui::Panel::bottom("progress_panel")
@@ -1886,7 +1978,7 @@ impl eframe::App for AtvApp {
                             + 8.0
                             + ROW_H
                             + CARD_CONTENT_BOTTOM;
-                        let left_fixed = STEP1_H + CONNECTOR_H + STEP2_H + CARD_GAP + TIPS_MIN_H;
+                        let left_fixed = STEP1_H + CONNECTOR_H + STEP2_H + CARD_GAP + SESSION_MIN_H;
                         let right_fixed = step3_h + CONNECTOR_H + STEP4_H + CARD_GAP + LOG_MIN_H;
                         let cards_stack_h = left_fixed.max(right_fixed);
                         let cols_h = CARDS_TOP + cards_stack_h;
