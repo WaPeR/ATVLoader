@@ -193,8 +193,36 @@ pub fn text_spaced(
     color: Color32,
     letter_spacing: f32,
 ) {
+    text_spaced_painter(ui.painter(), pos, align, text, font, color, letter_spacing);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn text_spaced_clipped(
+    ui: &Ui,
+    clip: Rect,
+    pos: Pos2,
+    align: Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    letter_spacing: f32,
+) {
+    let painter = ui.painter().with_clip_rect(clip);
+    text_spaced_painter(&painter, pos, align, text, font, color, letter_spacing);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text_spaced_painter(
+    painter: &egui::Painter,
+    pos: Pos2,
+    align: Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    letter_spacing: f32,
+) {
     if letter_spacing == 0.0 {
-        ui.painter().text(pos, align, text, font, color);
+        painter.text(pos, align, text, font, color);
         return;
     }
     let mut job = LayoutJob::default();
@@ -208,9 +236,9 @@ pub fn text_spaced(
             ..Default::default()
         },
     );
-    let galley = ui.painter().layout_job(job);
+    let galley = painter.layout_job(job);
     let rect = align.anchor_size(pos, galley.size());
-    ui.painter().galley(rect.min, galley, color);
+    painter.galley(rect.min, galley, color);
 }
 
 #[cfg(windows)]

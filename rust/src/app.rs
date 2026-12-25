@@ -9,6 +9,7 @@ use eframe::egui::{
     StrokeKind, TextureHandle, Ui,
 };
 
+use crate::discovery::{self, AppleTvDevice};
 use crate::i18n::{tr, trf};
 use crate::theme::*;
 use crate::widgets;
@@ -121,6 +122,11 @@ enum SignOutcome {
     Err(String),
 }
 
+enum ScanOutcome {
+    Devices(Vec<AppleTvDevice>),
+    Error(String),
+}
+
 struct LogEntry {
     time: String,
     text: String,
@@ -153,6 +159,12 @@ pub struct AtvApp {
     busy: bool,
     signing: bool,
     sign_rx: Option<mpsc::Receiver<SignOutcome>>,
+    devices: Vec<AppleTvDevice>,
+    selected_device: Option<usize>,
+    scanned: bool,
+    scanning: bool,
+    scan_rx: Option<mpsc::Receiver<ScanOutcome>>,
+    dropdown_open: bool,
     chip_zsign: Chip,
     chip_proto: Chip,
     chip_admin: Chip,
@@ -194,6 +206,12 @@ impl AtvApp {
             busy: false,
             signing: false,
             sign_rx: None,
+            devices: Vec::new(),
+            selected_device: None,
+            scanned: false,
+            scanning: false,
+            scan_rx: None,
+            dropdown_open: false,
             chip_zsign: Chip::new("zsign", ChipState::Neutral),
             chip_proto: Chip::new("protocol", ChipState::Neutral),
             chip_admin: Chip::new("admin", ChipState::Neutral),
@@ -723,12 +741,89 @@ impl AtvApp {
                 self.log(
                     trf(
                         "Failed: {message}",
-                        &[("message", "zsign worker stopped".to_string())],
+                        &[("message", tr("zsign worker stopped"))],
                     ),
                     Level::Error,
                 );
             }
         }
+    }
+
+    fn start_scan(&mut self, ctx: &egui::Context) {
+        if self.scanning || self.signing {
+            return;
+        }
+        self.scanning = true;
+        self.busy = true;
+        self.dropdown_open = false;
+        self.step3.reset();
+        self.step3.set_status(tr("Scanning..."), WARN);
+        self.log(tr("Scanning..."), Level::Info);
+        self.log(tr("Scanning network for Apple TVs..."), Level::Info);
+
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let outcome = match discovery::discover_apple_tvs(std::time::Duration::from_secs(8)) {
+                Ok(devices) => ScanOutcome::Devices(devices),
+                Err(err) => ScanOutcome::Error(err),
+            };
+            let _ = tx.send(outcome);
+            ctx.request_repaint();
+        });
+        self.scan_rx = Some(rx);
+    }
+
+    fn poll_scan(&mut self) {
+        let Some(rx) = self.scan_rx.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.scanning = false;
+                self.busy = false;
+                self.scanned = true;
+                self.dropdown_open = false;
+                match outcome {
+                    ScanOutcome::Devices(devices) => self.apply_scan_devices(devices),
+                    ScanOutcome::Error(err) => {
+                        self.log(
+                            trf("Discovery error: {error}", &[("error", err)]),
+                            Level::Warning,
+                        );
+                        self.apply_scan_devices(Vec::new());
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.scan_rx = Some(rx);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.scanning = false;
+                self.busy = false;
+                self.scanned = true;
+                self.apply_scan_devices(Vec::new());
+            }
+        }
+    }
+
+    fn apply_scan_devices(&mut self, devices: Vec<AppleTvDevice>) {
+        let count = devices.len();
+        self.devices = devices;
+        if count > 0 {
+            self.selected_device = Some(0);
+            self.step3.set_status(
+                trf("{count} found", &[("count", count.to_string())]),
+                OK,
+            );
+        } else {
+            self.selected_device = None;
+            self.step3.set_status(tr("No devices"), WARN);
+        }
+        self.log(
+            trf("Found {count} device(s)", &[("count", count.to_string())]),
+            Level::Info,
+        );
     }
 
     fn draw_step3(&mut self, ui: &mut Ui, rect: Rect, hint: Arc<Galley>, hint_h: f32) {
@@ -758,6 +853,22 @@ impl AtvApp {
             DIM,
         );
         let dd = Rect::from_min_size(pos2(x + 72.0, y), vec2((w - 72.0).max(60.0), ROW_H));
+        let dd_clickable = !self.devices.is_empty();
+        let dd_resp = ui.interact(
+            dd,
+            ui.make_persistent_id("device-dropdown"),
+            if dd_clickable {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        if dd_clickable && dd_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if dd_resp.clicked() {
+            self.dropdown_open = !self.dropdown_open;
+        }
         ui.painter().rect_filled(dd, CornerRadius::same(8), INPUT);
         let arrow_rect = Rect::from_min_max(pos2(dd.right() - ROW_H, dd.top()), dd.max);
         ui.painter().rect_filled(
@@ -770,12 +881,30 @@ impl AtvApp {
             },
             ACCENT,
         );
-        let placeholder = tr("No devices — click Scan");
-        widgets::text_spaced(
+        let dd_text = if self.devices.is_empty() {
+            if self.scanned {
+                tr("No devices found")
+            } else {
+                tr("No devices — click Scan")
+            }
+        } else {
+            let idx = self
+                .selected_device
+                .unwrap_or(0)
+                .min(self.devices.len() - 1);
+            let d = &self.devices[idx];
+            format!("{}  ({})", d.name, d.address)
+        };
+        let text_clip = Rect::from_min_max(
+            dd.min,
+            pos2(arrow_rect.left() - 2.0, dd.bottom()),
+        );
+        widgets::text_spaced_clipped(
             ui,
+            text_clip,
             pos2(dd.left() + 8.667, dd.center().y + 2.0),
             Align2::LEFT_CENTER,
-            &placeholder,
+            &dd_text,
             tk_mono(ppp, 11.0),
             TEXT,
             0.1333,
@@ -794,6 +923,83 @@ impl AtvApp {
         for pt in [p1, p2, p3] {
             ui.painter().circle_filled(pt, 2.0, TEXT);
         }
+        if self.dropdown_open && !self.devices.is_empty() {
+            let row_h = 28.0;
+            let popup_pos = pos2(dd.left(), dd.bottom() + 2.0);
+            let popup_w = dd.width();
+            let popup_h = row_h * self.devices.len() as f32 + 4.0;
+            let popup_rect = Rect::from_min_size(popup_pos, vec2(popup_w, popup_h));
+            if ui.input(|i| i.pointer.any_click()) {
+                if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                    if !popup_rect.contains(pos) && !dd.contains(pos) {
+                        self.dropdown_open = false;
+                    }
+                }
+            }
+            if self.dropdown_open {
+                let mut chosen: Option<usize> = None;
+                let popup_id = ui.make_persistent_id("device_dropdown_popup");
+                egui::Area::new(popup_id)
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(popup_pos)
+                    .show(ui.ctx(), |ui| {
+                        let p = ui.painter();
+                        p.rect_filled(popup_rect, CornerRadius::same(8), SURFACE);
+                        p.rect_stroke(
+                            popup_rect,
+                            CornerRadius::same(8),
+                            Stroke::new(1.0, BORDER),
+                            StrokeKind::Inside,
+                        );
+                        for (i, d) in self.devices.iter().enumerate() {
+                            let r = Rect::from_min_size(
+                                pos2(
+                                    popup_rect.left() + 2.0,
+                                    popup_rect.top() + 2.0 + i as f32 * row_h,
+                                ),
+                                vec2(popup_w - 4.0, row_h),
+                            );
+                            let resp = ui.interact(
+                                r,
+                                ui.make_persistent_id(("device-option", i)),
+                                Sense::click(),
+                            );
+                            if resp.hovered() {
+                                p.rect_filled(r, CornerRadius::same(6), SURFACE_ALT);
+                            }
+                            let label = format!("{}  ({})", d.name, d.address);
+                            widgets::text_spaced(
+                                ui,
+                                pos2(r.left() + 10.0, r.center().y + 1.333),
+                                Align2::LEFT_CENTER,
+                                &label,
+                                tk_mono(ppp, 11.0),
+                                TEXT,
+                                0.1333,
+                            );
+                            if resp.clicked() {
+                                chosen = Some(i);
+                            }
+                        }
+                    });
+                if let Some(i) = chosen {
+                    self.selected_device = Some(i);
+                    self.dropdown_open = false;
+                    let d = &self.devices[i];
+                    self.log(
+                        trf(
+                            "Selected: {name} at {address}:{port}",
+                            &[
+                                ("name", d.name.clone()),
+                                ("address", d.address.clone()),
+                                ("port", d.port.to_string()),
+                            ],
+                        ),
+                        Level::Info,
+                    );
+                }
+            }
+        }
         y += ROW_H + 10.0;
 
         // scan / pair
@@ -802,17 +1008,22 @@ impl AtvApp {
         let scan_w = scan_phys / ppp;
         let pair_w = (total_phys - scan_phys) / ppp;
         let scan_rect = Rect::from_min_size(pos2(x, y), vec2(scan_w, ROW_H));
-        let scan_label = tr("1. Scan");
+        let scan_label = if self.scanning {
+            tr("Scanning...")
+        } else {
+            tr("1. Scan")
+        };
         if widgets::button(
             ui,
             scan_rect,
             "scan",
             &scan_label,
             12.0,
-            !self.busy,
+            !self.scanning && !self.signing,
             widgets::ghost_look(9),
         ) {
-            self.wip_action(&scan_label);
+            let ctx = ui.ctx().clone();
+            self.start_scan(&ctx);
         }
         let pair_rect = Rect::from_min_size(pos2(x + scan_w + BUTTON_GAP, y), vec2(pair_w, ROW_H));
         let pair_label = tr("2. Pair");
@@ -822,10 +1033,10 @@ impl AtvApp {
             "pair",
             &pair_label,
             12.0,
-            false,
+            self.selected_device.is_some() && !self.busy,
             widgets::ghost_look(9),
         ) {
-            // enabled again once scanning finds devices (next phase)
+            self.wip_action(&pair_label);
         }
         y += ROW_H + 8.0;
 
@@ -838,10 +1049,10 @@ impl AtvApp {
             "tunnel",
             &tun_label,
             12.0,
-            false,
+            self.selected_device.is_some() && !self.busy,
             widgets::primary_look(10),
         ) {
-            // enabled once a device is selected (next phase)
+            self.wip_action(&tun_label);
         }
     }
 
@@ -1001,6 +1212,7 @@ impl AtvApp {
 impl eframe::App for AtvApp {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_sign();
+        self.poll_scan();
         // progress bar panel at the bottom
         egui::Panel::bottom("progress_panel")
             .show_separator_line(false)

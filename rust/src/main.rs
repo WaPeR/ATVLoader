@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod discovery;
 mod i18n;
 mod theme;
 mod widgets;
