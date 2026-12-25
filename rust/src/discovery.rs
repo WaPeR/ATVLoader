@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+
 const MDNS_ADDR: &str = "224.0.0.251:5353";
 const SERVICE_TYPES: [&str; 2] = [
     "_remotepairing-manual-pairing._tcp.local",
@@ -14,7 +16,75 @@ pub struct AppleTvDevice {
     pub address: String,
     pub port: u16,
     pub identifier: String,
+    pub auth_tag: String,
     pub paired: bool,
+}
+
+fn siphash24(key: &[u8; 16], data: &[u8]) -> u64 {
+    let k0 = u64::from_le_bytes(key[..8].try_into().unwrap());
+    let k1 = u64::from_le_bytes(key[8..16].try_into().unwrap());
+    let mut v0 = k0 ^ 0x736F_6D65_7073_6575;
+    let mut v1 = k1 ^ 0x646F_7261_6E64_6F6D;
+    let mut v2 = k0 ^ 0x6C79_6765_6E65_7261;
+    let mut v3 = k1 ^ 0x7465_6462_7974_6573;
+
+    fn sip_round(v0: &mut u64, v1: &mut u64, v2: &mut u64, v3: &mut u64) {
+        *v0 = v0.wrapping_add(*v1);
+        *v1 = v1.rotate_left(13);
+        *v1 ^= *v0;
+        *v0 = v0.rotate_left(32);
+        *v2 = v2.wrapping_add(*v3);
+        *v3 = v3.rotate_left(16);
+        *v3 ^= *v2;
+        *v0 = v0.wrapping_add(*v3);
+        *v3 = v3.rotate_left(21);
+        *v3 ^= *v0;
+        *v2 = v2.wrapping_add(*v1);
+        *v1 = v1.rotate_left(17);
+        *v1 ^= *v2;
+        *v2 = v2.rotate_left(32);
+    }
+
+    let len = data.len();
+    let end = len - (len % 8);
+    let mut off = 0usize;
+    while off < end {
+        let m = u64::from_le_bytes(data[off..off + 8].try_into().unwrap());
+        v3 ^= m;
+        sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+        sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+        v0 ^= m;
+        off += 8;
+    }
+    let mut last = ((len & 0xff) as u64) << 56;
+    for (i, b) in data[end..].iter().enumerate() {
+        last |= (*b as u64) << (8 * i);
+    }
+    v3 ^= last;
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    v0 ^= last;
+    v2 ^= 0xff;
+    for _ in 0..4 {
+        sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    }
+    v0 ^ v1 ^ v2 ^ v3
+}
+
+pub fn validate_auth_tag(alt_irk: &[u8], service_identifier: &str, auth_tag: &str) -> bool {
+    if alt_irk.len() != 16 {
+        return false;
+    }
+    let Ok(decoded) = STANDARD.decode(auth_tag) else {
+        return false;
+    };
+    if decoded.len() != 6 {
+        return false;
+    }
+    let key: [u8; 16] = alt_irk.try_into().unwrap();
+    let hash = siphash24(&key, service_identifier.as_bytes()).to_le_bytes();
+    let computed: Vec<u8> = (0..6).map(|i| hash[5 - i]).collect();
+    computed == decoded
 }
 
 /// Browse the two RemotePairing Bonjour services the same way the Python app
@@ -22,7 +92,7 @@ pub struct AppleTvDevice {
 pub fn discover_apple_tvs(timeout: Duration) -> Result<Vec<AppleTvDevice>, String> {
     let mut last_error = None;
     for service in SERVICE_TYPES {
-        match browse_service(service, timeout, false) {
+        match browse_service(service, timeout, &|_| false) {
             Ok(devices) => {
                 if !devices.is_empty() {
                     return Ok(devices);
@@ -42,7 +112,7 @@ pub fn discover_apple_tvs(timeout: Duration) -> Result<Vec<AppleTvDevice>, Strin
 /// record is complete instead of waiting for the whole browse window.
 pub fn refresh_device(address: &str, timeout: Duration) -> Option<AppleTvDevice> {
     for service in SERVICE_TYPES {
-        if let Ok(devices) = browse_service(service, timeout, true) {
+        if let Ok(devices) = browse_service(service, timeout, &|s| s.ready()) {
             if let Some(device) = devices.into_iter().find(|d| d.address == address) {
                 return Some(device);
             }
@@ -51,10 +121,25 @@ pub fn refresh_device(address: &str, timeout: Duration) -> Option<AppleTvDevice>
     None
 }
 
+/// Find the paired device's `_remotepairing._tcp.local` service, matching the
+/// advertised `authTag` against the stored `altIRK`.
+pub fn discover_tunnel_service(
+    address: &str,
+    alt_irk: &[u8],
+    timeout: Duration,
+) -> Option<AppleTvDevice> {
+    let service = "_remotepairing._tcp.local";
+    let stop = |s: &DnsState| s.matches_tunnel(address, alt_irk);
+    let devices = browse_service(service, timeout, &stop).ok()?;
+    devices.into_iter().find(|d| {
+        d.address == address && validate_auth_tag(alt_irk, &d.identifier, &d.auth_tag)
+    })
+}
+
 fn browse_service(
     service: &str,
     timeout: Duration,
-    stop_on_first: bool,
+    stop_when: &dyn Fn(&DnsState) -> bool,
 ) -> Result<Vec<AppleTvDevice>, String> {
     let socket = UdpSocket::bind("0.0.0.0:0")
         .map_err(|e| format!("could not open UDP socket: {e}"))?;
@@ -87,7 +172,7 @@ fn browse_service(
             Ok((len, _from)) => {
                 if let Ok(packet) = parse_packet(&buf[..len]) {
                     state.absorb(&packet);
-                    if stop_on_first && state.ready() {
+                    if stop_when(&state) {
                         break;
                     }
                 }
@@ -382,6 +467,29 @@ impl DnsState {
         })
     }
 
+    fn matches_tunnel(&self, address: &str, alt_irk: &[u8]) -> bool {
+        for (inst_key, _) in &self.ptr_instances {
+            let Some((_, target)) = self.srvs.get(inst_key) else {
+                continue;
+            };
+            let Some(addrs) = self.addrs.get(&normalize(target)) else {
+                continue;
+            };
+            if !addrs.iter().any(|a| a.to_string() == address) {
+                continue;
+            }
+            let Some(txt) = self.txts.get(inst_key) else {
+                continue;
+            };
+            let sid = txt.get("identifier").map(String::as_str).unwrap_or("");
+            let tag = txt.get("authtag").map(String::as_str).unwrap_or("");
+            if validate_auth_tag(alt_irk, sid, tag) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn into_devices(self) -> Vec<AppleTvDevice> {
         let mut devices = Vec::new();
         let mut seen = HashSet::new();
@@ -417,11 +525,18 @@ impl DnsState {
                 .and_then(|m| m.get("identifier"))
                 .cloned()
                 .unwrap_or_default();
+            let auth_tag = self
+                .txts
+                .get(inst_key)
+                .and_then(|m| m.get("authtag"))
+                .cloned()
+                .unwrap_or_default();
             devices.push(AppleTvDevice {
                 name,
                 address,
                 port: *port,
                 identifier,
+                auth_tag,
                 paired: false,
             });
         }

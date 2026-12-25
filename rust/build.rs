@@ -50,6 +50,7 @@ fn find_rc() -> Option<PathBuf> {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../assets/icon.ico");
+    println!("cargo:rerun-if-env-changed=ATVLOADER_UAC_MANIFEST");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -65,11 +66,49 @@ fn main() {
         .canonicalize()
         .unwrap_or_else(|_| manifest_dir.join("..").join("assets").join("icon.ico"));
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let manifest_path = out_dir.join("atvloader.manifest");
+    let manifest = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.3.0.0" processorArchitecture="*" name="ATVLoader" type="win32"/>
+  <description>ATVLoader</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"#;
+    std::fs::write(&manifest_path, manifest).expect("write .manifest");
+    let manifest_escaped = manifest_path.display().to_string().replace('\\', "\\\\");
+    // The manifest makes Windows elevate on launch, but it also gets embedded
+    // into cargo's test harness (which must stay runnable without admin). Keep
+    // it opt-in for packaging; runtime self-elevation covers normal builds.
+    let manifest_line = if std::env::var("ATVLOADER_UAC_MANIFEST")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        format!("1 24 \"{manifest_escaped}\"\n")
+    } else {
+        String::new()
+    };
     let rc_path = out_dir.join("atvloader.rc");
     let res_path = out_dir.join("atvloader.res");
     let icon_escaped = icon.display().to_string().replace('\\', "\\\\");
     let rc_content = format!(
-        "1 ICON \"{icon_escaped}\"\n\
+        "{manifest_line}1 ICON \"{icon_escaped}\"\n\
          1 VERSIONINFO\n\
          FILEVERSION 1,3,0,0\n\
          PRODUCTVERSION 1,3,0,0\n\

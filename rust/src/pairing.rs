@@ -641,11 +641,35 @@ fn record_path(identifier: &str) -> PathBuf {
     records_dir().join(format!("remote_{}.plist", safe_identifier(identifier)))
 }
 
+#[cfg(windows)]
 fn hostname() -> String {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetComputerNameExW(
+            name_type: i32,
+            buffer: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+    }
+    // ComputerNameDnsHostname = 1 (same casing as Python's platform.node()).
+    let mut buf = [0u16; 256];
+    let mut size = buf.len() as u32;
+    let ok = unsafe { GetComputerNameExW(1, buf.as_mut_ptr(), &mut size) };
+    if ok != 0 && size > 0 {
+        return String::from_utf16_lossy(&buf[..size as usize]);
+    }
     std::env::var("COMPUTERNAME")
         .ok()
         .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "ATVLoader".to_string())
+}
+
+#[cfg(not(windows))]
+fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty()))
         .unwrap_or_else(|| "ATVLoader".to_string())
 }
 
@@ -653,6 +677,13 @@ fn generate_host_id(hostname: &str) -> String {
     uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_DNS, hostname.as_bytes())
         .to_string()
         .to_ascii_uppercase()
+}
+
+/// UUID presented in the RSD RemoteXPC handshake (`default_handshake_uuid`
+/// in pymobiledevice3): the deterministic host id.
+pub(crate) fn default_handshake_uuid() -> uuid::Uuid {
+    uuid::Uuid::parse_str(&generate_host_id(&hostname()))
+        .unwrap_or_else(|_| uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_DNS, hostname().as_bytes()))
 }
 
 fn plist_get_value(xml: &str, key: &str) -> Option<String> {
@@ -705,7 +736,7 @@ fn read_pair_record_at(path: &Path) -> Option<PairRecord> {
     })
 }
 
-fn read_pair_record(identifier: &str) -> Option<PairRecord> {
+pub(crate) fn read_pair_record(identifier: &str) -> Option<PairRecord> {
     read_pair_record_at(&record_path(identifier))
 }
 
@@ -778,13 +809,17 @@ pub fn clear_stale_pair_records() -> usize {
 }
 
 // ── RemotePairing protocol ───────────────────────────────────────────────
-struct PairConn {
+pub(crate) struct PairConn {
     stream: TcpStream,
     seq: u64,
+    encrypted_seq: u64,
     hostname: String,
     host_id: String,
     model: String,
     identifier: String,
+    encryption_key: Option<[u8; 32]>,
+    client_cipher: Option<ChaCha20Poly1305>,
+    server_cipher: Option<ChaCha20Poly1305>,
 }
 
 impl PairConn {
@@ -806,10 +841,14 @@ impl PairConn {
         Self {
             stream,
             seq: 0,
+            encrypted_seq: 0,
             hostname,
             host_id,
             model: String::new(),
             identifier: identifier.to_string(),
+            encryption_key: None,
+            client_cipher: None,
+            server_cipher: None,
         }
     }
 
@@ -906,7 +945,7 @@ impl PairConn {
         self.send_plain_only(json!({"event": {"_0": {"pairVerifyFailed": {}}}}))
     }
 
-    fn handshake(&mut self) -> Result<(), String> {
+    pub(crate) fn handshake(&mut self) -> Result<(), String> {
         let plain = json!({
             "request": {"_0": {"handshake": {"_0": {
                 "hostOptions": {"attemptPairVerify": true},
@@ -925,7 +964,7 @@ impl PairConn {
         Ok(())
     }
 
-    fn validate_pairing(&mut self) -> Result<bool, String> {
+    pub(crate) fn validate_pairing(&mut self) -> Result<bool, String> {
         let secret_bytes = random32()?;
         let x_secret = StaticSecret::from(secret_bytes);
         let x_public = X25519PublicKey::from(&x_secret).to_bytes();
@@ -944,8 +983,9 @@ impl PairConn {
             .and_then(|v| v.as_slice().try_into().ok())
             .ok_or_else(|| "missing pair-verify public key".to_string())?;
         let shared = x_secret.diffie_hellman(&X25519PublicKey::from(peer_pub));
+        let shared_bytes = shared.to_bytes();
         let derived = hkdf_sha512(
-            shared.as_bytes(),
+            &shared_bytes,
             Some(b"Pair-Verify-Encrypt-Salt"),
             b"Pair-Verify-Encrypt-Info",
             32,
@@ -989,7 +1029,95 @@ impl PairConn {
             self.send_pair_verify_failed()?;
             return Ok(false);
         }
+        let client_key = hkdf_sha512(&shared_bytes, None, b"ClientEncrypt-main", 32);
+        let server_key = hkdf_sha512(&shared_bytes, None, b"ServerEncrypt-main", 32);
+        self.encryption_key = Some(shared_bytes);
+        self.client_cipher = Some(ChaCha20Poly1305::new(Key::from_slice(&client_key)));
+        self.server_cipher = Some(ChaCha20Poly1305::new(Key::from_slice(&server_key)));
         Ok(true)
+    }
+
+    pub(crate) fn psk(&self) -> Option<[u8; 32]> {
+        self.encryption_key
+    }
+
+    pub(crate) fn encrypted_request(&mut self, request: Value) -> Result<Value, String> {
+        let mut nonce_bytes = [0u8; 12];
+        nonce_bytes[..8].copy_from_slice(&self.encrypted_seq.to_le_bytes());
+        let encrypted = {
+            let client = self
+                .client_cipher
+                .as_ref()
+                .ok_or_else(|| "encrypted channel is not ready".to_string())?;
+            let plaintext = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+            client
+                .encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_slice())
+                .map_err(|_| "could not encrypt request".to_string())?
+        };
+        let envelope = json!({
+            "message": {"streamEncrypted": {"_0": STANDARD.encode(&encrypted)}},
+            "originatedBy": "host",
+            "sequenceNumber": self.seq,
+        });
+        let body = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
+        self.send_frame(&body)?;
+        let response = self.recv_frame()?;
+        self.encrypted_seq += 1;
+        let encrypted_response = response
+            .pointer("/message/streamEncrypted/_0")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("unexpected encrypted response: {response}"))?;
+        let ciphertext = STANDARD
+            .decode(encrypted_response)
+            .map_err(|e| format!("invalid encrypted response: {e}"))?;
+        let plain = {
+            let server = self
+                .server_cipher
+                .as_ref()
+                .ok_or_else(|| "encrypted channel is not ready".to_string())?;
+            server
+                .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_slice())
+                .map_err(|_| "could not decrypt device response".to_string())?
+        };
+        let value: Value = serde_json::from_slice(&plain)
+            .map_err(|e| format!("invalid device response: {e}"))?;
+        let resp = value
+            .pointer("/response/_1")
+            .cloned()
+            .ok_or_else(|| format!("unexpected device response: {}", String::from_utf8_lossy(&plain)))?;
+        if let Some(err) = resp.get("errorExtended") {
+            let desc = err
+                .pointer("/_0/userInfo/NSLocalizedDescription")
+                .and_then(Value::as_str)
+                .unwrap_or("device error");
+            return Err(desc.to_string());
+        }
+        Ok(resp)
+    }
+
+    pub(crate) fn create_tcp_listener(&mut self) -> Result<u16, String> {
+        let key = self
+            .encryption_key
+            .ok_or_else(|| "missing encryption key".to_string())?;
+        let request = json!({
+            "request": {"_0": {"createListener": {
+                "key": STANDARD.encode(key),
+                "peerConnectionsInfo": [{
+                    "owningPID": std::process::id(),
+                    "owningProcessName": "CoreDeviceService"
+                }],
+                "transportProtocolType": "tcp"
+            }}}
+        });
+        let response = self.encrypted_request(request)?;
+        let listener = response
+            .get("createListener")
+            .ok_or_else(|| format!("unexpected createListener response: {response}"))?;
+        let port = listener
+            .get("port")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("missing listener port: {response}"))?;
+        Ok(port as u16)
     }
 
     fn request_pair_consent(
@@ -1165,6 +1293,22 @@ fn pairing_data_from_event(event: &Value) -> Result<Vec<u8>, String> {
 
 /// Pair with an Apple TV over the manual-pairing service. Returns the saved
 /// pairing record identifier on success.
+/// Open a paired RemotePairing connection and complete pair-verify, leaving
+/// the encrypted control channel ready for tunnel requests.
+pub(crate) fn connect_verified(
+    address: &str,
+    port: u16,
+    identifier: &str,
+) -> Result<PairConn, String> {
+    let stream = PairConn::connect(address, port)?;
+    let mut conn = PairConn::new(stream, identifier);
+    conn.handshake()?;
+    if !conn.validate_pairing()? {
+        return Err("pairing record was rejected by the device (pair again)".to_string());
+    }
+    Ok(conn)
+}
+
 pub fn pair_device(
     address: &str,
     mut port: u16,

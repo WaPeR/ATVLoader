@@ -11,8 +11,10 @@ use eframe::egui::{
 
 use crate::discovery::{self, AppleTvDevice};
 use crate::i18n::{tr, trf};
+use crate::install::{self, InstallEvent};
 use crate::pairing;
 use crate::theme::*;
+use crate::tunnel::{self, Tunnel, TunnelInfo};
 use crate::widgets;
 use crate::zsign;
 
@@ -91,7 +93,6 @@ impl StepState {
 enum ChipState {
     Neutral,
     Ok,
-    Warn,
     Err,
 }
 
@@ -139,6 +140,16 @@ struct PinDialogState {
     focus_pending: bool,
 }
 
+enum TunnelMsg {
+    Log(String),
+    Done(Result<(Tunnel, TunnelInfo), String>),
+}
+
+enum InstallMsg {
+    Event(InstallEvent),
+    Done(Result<(), String>),
+}
+
 struct LogEntry {
     time: String,
     text: String,
@@ -181,6 +192,12 @@ pub struct AtvApp {
     pair_rx: Option<mpsc::Receiver<PairMsg>>,
     pin_tx: Option<mpsc::Sender<Option<String>>>,
     pin_dialog: Option<PinDialogState>,
+    tunneling: bool,
+    tunnel_rx: Option<mpsc::Receiver<TunnelMsg>>,
+    tunnel: Option<Tunnel>,
+    installing: bool,
+    install_rx: Option<mpsc::Receiver<InstallMsg>>,
+    install_progress: Option<f32>,
     chip_zsign: Chip,
     chip_proto: Chip,
     chip_admin: Chip,
@@ -232,6 +249,12 @@ impl AtvApp {
             pair_rx: None,
             pin_tx: None,
             pin_dialog: None,
+            tunneling: false,
+            tunnel_rx: None,
+            tunnel: None,
+            installing: false,
+            install_rx: None,
+            install_progress: None,
             chip_zsign: Chip::new("zsign", ChipState::Neutral),
             chip_proto: Chip::new("protocol", ChipState::Neutral),
             chip_admin: Chip::new("admin", ChipState::Neutral),
@@ -260,12 +283,8 @@ impl AtvApp {
             }
         }
 
-        // The native protocol stack arrives in the following phases.
-        self.chip_proto = Chip::new(tr("WIP"), ChipState::Warn);
-        self.log(
-            tr("Native protocol stack: pending port (next phase)"),
-            Level::Info,
-        );
+        self.chip_proto = Chip::new(tr("protocol"), ChipState::Ok);
+        self.log(tr("Native protocol stack: ready"), Level::Info);
 
         self.log(
             trf("Platform: {platform}", &[("platform", "Windows".to_string())]),
@@ -295,6 +314,7 @@ impl AtvApp {
         });
     }
 
+    #[allow(dead_code)]
     fn wip_action(&mut self, name: &str) {
         self.log(
             format!("{name}: {}", tr("Port pending — coming in a later phase")),
@@ -380,7 +400,6 @@ impl AtvApp {
             );
             let dot_color = match chip.state {
                 ChipState::Ok => OK,
-                ChipState::Warn => WARN,
                 ChipState::Err => ERR,
                 ChipState::Neutral => MUTED,
             };
@@ -406,6 +425,7 @@ impl AtvApp {
     // ── helpers for state ─────────────────────────────────────────────────
     fn signed_ready(&self) -> bool {
         self.signed_ipa.is_some()
+            && self.tunnel.is_some()
             && self.rsd_address.is_some()
             && self.rsd_port.is_some()
     }
@@ -733,6 +753,7 @@ impl AtvApp {
                 match outcome {
                     SignOutcome::Ok { output } => {
                         self.signed_ipa = Some(output.clone());
+                        self.step4.reset();
                         self.step2.mark_ok();
                         self.step2.set_status(tr("Signed ✓"), OK);
                         self.log(
@@ -885,7 +906,7 @@ impl AtvApp {
             let mut pin_provider = move || {
                 let _ = tx_pin.send(PairMsg::PinRequest);
                 ctx_pin.request_repaint();
-                match pin_rx.recv_timeout(std::time::Duration::from_secs(120)) {
+                match pin_rx.recv_timeout(std::time::Duration::from_secs(300)) {
                     Ok(Some(pin)) => Some(pin),
                     _ => None,
                 }
@@ -959,6 +980,240 @@ impl AtvApp {
                     Level::Error,
                 );
             }
+        }
+    }
+
+    fn start_tunnel(&mut self, ctx: &egui::Context) {
+        if self.tunneling || self.busy {
+            return;
+        }
+        if !widgets::is_admin() {
+            show_dialog(
+                tr("Admin Required"),
+                tr("Tunnel requires Administrator privileges.\n\nClose ATVLoader, right-click the .exe, and select 'Run as administrator'."),
+                false,
+            );
+            return;
+        }
+        let Some(idx) = self.selected_device else {
+            show_dialog(tr("No device"), tr("Scan for devices first"), false);
+            return;
+        };
+        let Some(device) = self.devices.get(idx).cloned() else {
+            return;
+        };
+
+        // Stop any previous tunnel before opening a new one.
+        self.tunnel = None;
+        self.install_progress = None;
+        self.rsd_address = None;
+        self.rsd_port = None;
+        self.step3.reset();
+        self.step4.reset();
+        self.tunneling = true;
+        self.busy = true;
+        self.step3.set_status(tr("Connecting..."), WARN);
+        self.log(tr("Starting tunnel..."), Level::Info);
+
+        let (tx, rx) = mpsc::channel::<TunnelMsg>();
+        let ctx2 = ctx.clone();
+        thread::spawn(move || {
+            let tx_log = tx.clone();
+            let ctx_log = ctx2.clone();
+            let progress: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |msg: &str| {
+                let _ = tx_log.send(TunnelMsg::Log(msg.to_string()));
+                ctx_log.request_repaint();
+            });
+            match tunnel::start_tunnel(&device.address, &device.identifier, progress) {
+                Ok((tunnel, info)) => {
+                    // Hand the live tunnel to the UI so installation can reuse it.
+                    let _ = tx.send(TunnelMsg::Done(Ok((tunnel, info))));
+                    ctx2.request_repaint();
+                }
+                Err(err) => {
+                    let _ = tx.send(TunnelMsg::Done(Err(err)));
+                    ctx2.request_repaint();
+                }
+            }
+        });
+        self.tunnel_rx = Some(rx);
+    }
+
+    fn poll_tunnel(&mut self) {
+        let Some(rx) = self.tunnel_rx.take() else {
+            return;
+        };
+        let mut keep = true;
+        loop {
+            match rx.try_recv() {
+                Ok(TunnelMsg::Log(msg)) => self.log(msg, Level::Info),
+                Ok(TunnelMsg::Done(result)) => {
+                    self.tunneling = false;
+                    self.busy = false;
+                    match result {
+                        Ok((tunnel, info)) => {
+                            self.tunnel = Some(tunnel);
+                            self.rsd_address = Some(info.rsd_address.clone());
+                            self.rsd_port = Some(info.rsd_port);
+                            self.step3.mark_ok();
+                            self.step3.set_status(tr("Connected"), OK);
+                            self.log(
+                                trf(
+                                    "Tunnel ready: [{address}]:{port}",
+                                    &[
+                                        ("address", info.rsd_address.clone()),
+                                        ("port", info.rsd_port.to_string()),
+                                    ],
+                                ),
+                                Level::Success,
+                            );
+                            self.log(tr("Tunnel active"), Level::Success);
+                        }
+                        Err(err) => {
+                            self.step3.set_status(tr("Tunnel failed"), ERR);
+                            self.log(err, Level::Error);
+                        }
+                    }
+                    keep = false;
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.tunneling = false;
+                    self.busy = false;
+                    self.tunnel = None;
+                    self.rsd_address = None;
+                    self.rsd_port = None;
+                    self.step3.mark_err();
+                    self.step3.set_status(tr("Tunnel failed"), ERR);
+                    self.log(tr("Tunnel closed unexpectedly"), Level::Error);
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.tunnel_rx = Some(rx);
+        }
+    }
+
+    fn start_install(&mut self, ctx: &egui::Context) {
+        if self.installing || self.busy {
+            return;
+        }
+        let Some(ipa) = self.signed_ipa.clone() else {
+            show_dialog(tr("Missing"), tr("Select an IPA first"), false);
+            return;
+        };
+        if !Path::new(&ipa).is_file() {
+            show_dialog(
+                tr("Missing"),
+                trf("IPA not found: {path}", &[("path", ipa)]),
+                false,
+            );
+            return;
+        }
+        let (Some(address), Some(port)) = (self.rsd_address.clone(), self.rsd_port) else {
+            show_dialog(
+                tr("No tunnel"),
+                tr("Start a tunnel first (Step 3)"),
+                false,
+            );
+            return;
+        };
+        if self.tunnel.is_none() {
+            show_dialog(
+                tr("No tunnel"),
+                tr("Start a tunnel first (Step 3)"),
+                false,
+            );
+            return;
+        }
+
+        self.installing = true;
+        self.busy = true;
+        self.install_progress = None;
+        self.step4.reset();
+        self.step4.set_status(tr("Installing..."), WARN);
+        self.log(tr("Installing to Apple TV..."), Level::Info);
+
+        let (tx, rx) = mpsc::channel::<InstallMsg>();
+        let ctx2 = ctx.clone();
+        thread::spawn(move || {
+            let tx_ev = tx.clone();
+            let ctx_ev = ctx2.clone();
+            let report = move |event: InstallEvent| {
+                let _ = tx_ev.send(InstallMsg::Event(event));
+                ctx_ev.request_repaint();
+            };
+            let result = install::install_ipa(Path::new(&ipa), &address, port, false, &report);
+            let _ = tx.send(InstallMsg::Done(result));
+            ctx2.request_repaint();
+        });
+        self.install_rx = Some(rx);
+    }
+
+    fn poll_install(&mut self) {
+        let Some(rx) = self.install_rx.take() else {
+            return;
+        };
+        let mut keep = true;
+        loop {
+            match rx.try_recv() {
+                Ok(InstallMsg::Event(event)) => match event {
+                    InstallEvent::Log(msg) => self.log(msg, Level::Info),
+                    InstallEvent::UploadPercent(percent) => {
+                        self.install_progress = Some(percent as f32 * 0.5);
+                    }
+                    InstallEvent::InstallPercent { percent, .. } => {
+                        self.install_progress =
+                            Some(50.0 + percent.clamp(0.0, 100.0) * 0.5);
+                    }
+                },
+                Ok(InstallMsg::Done(result)) => {
+                    self.installing = false;
+                    self.busy = false;
+                    self.install_progress = None;
+                    match result {
+                        Ok(()) => {
+                            self.step4.mark_ok();
+                            self.step4.set_status(tr("Installed V"), OK);
+                            self.log(tr("App installed!"), Level::Success);
+                            self.log(tr("Check your Apple TV!"), Level::Success);
+                        }
+                        Err(err) => {
+                            self.step4.mark_err();
+                            self.step4.set_status(tr("Failed"), ERR);
+                            self.log(
+                                trf("Install failed: {error}", &[("error", err)]),
+                                Level::Error,
+                            );
+                        }
+                    }
+                    keep = false;
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.installing = false;
+                    self.busy = false;
+                    self.install_progress = None;
+                    self.step4.mark_err();
+                    self.step4.set_status(tr("Failed"), ERR);
+                    self.log(
+                        trf(
+                            "Install failed: {error}",
+                            &[("error", tr("install worker stopped"))],
+                        ),
+                        Level::Error,
+                    );
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.install_rx = Some(rx);
         }
     }
 
@@ -1199,7 +1454,27 @@ impl AtvApp {
 
         // tunnel
         let tun_rect = Rect::from_min_size(pos2(x, y), vec2(w, ROW_H));
-        let tun_label = tr("3. Start Tunnel");
+        let tunnel_active = self.rsd_address.is_some() && self.rsd_port.is_some();
+        let tun_label = if self.tunneling {
+            tr("Starting...")
+        } else if tunnel_active {
+            tr("Tunnel Active ✓")
+        } else {
+            tr("3. Start Tunnel")
+        };
+        let tun_look = if tunnel_active && !self.tunneling {
+            widgets::ButtonLook {
+                bg: OK,
+                hover: OK,
+                fg: OK_INK,
+                border: None,
+                disabled_bg: ACCENT_SOFT,
+                disabled_fg: DIM,
+                radius: 10,
+            }
+        } else {
+            widgets::primary_look(10)
+        };
         if widgets::button(
             ui,
             tun_rect,
@@ -1207,9 +1482,10 @@ impl AtvApp {
             &tun_label,
             12.0,
             self.selected_device.is_some() && !self.busy,
-            widgets::primary_look(10),
+            tun_look,
         ) {
-            self.wip_action(&tun_label);
+            let ctx = ui.ctx().clone();
+            self.start_tunnel(&ctx);
         }
     }
 
@@ -1223,17 +1499,22 @@ impl AtvApp {
             &self.step4,
         );
         let btn = Rect::from_min_size(content.min, vec2(content.width(), 46.0));
-        let label = tr("Install App");
+        let label = if self.installing {
+            tr("Installing...")
+        } else {
+            tr("Install App")
+        };
         if widgets::button(
             ui,
             btn,
             "install",
             &label,
             15.0,
-            self.signed_ready(),
+            self.signed_ready() && !self.busy,
             widgets::primary_look(10),
         ) {
-            self.wip_action(&label);
+            let ctx = ui.ctx().clone();
+            self.start_install(&ctx);
         }
     }
 
@@ -1454,7 +1735,9 @@ impl AtvApp {
                         },
                     )
                     .inner;
-                if dialog.focus_pending {
+                // Keep the PIN entry focused while the modal is open so typing
+                // works as soon as the window regains foreground focus.
+                if dialog.focus_pending || !edit_resp.has_focus() {
                     edit_resp.request_focus();
                     dialog.focus_pending = false;
                 }
@@ -1515,6 +1798,8 @@ impl eframe::App for AtvApp {
         self.poll_sign();
         self.poll_scan();
         self.poll_pair();
+        self.poll_tunnel();
+        self.poll_install();
         // progress bar panel at the bottom
         egui::Panel::bottom("progress_panel")
             .show_separator_line(false)
@@ -1532,16 +1817,23 @@ impl eframe::App for AtvApp {
                 let p = ui.painter();
                 p.rect_filled(rect, CornerRadius::same(2), SURFACE_ALT);
                 if self.busy {
-                    let t = ui.input(|i| i.time) as f32;
-                    let seg = rect.width() * 0.32;
-                    let phase = (t * 0.8).fract();
-                    let x = rect.left()
-                        + (rect.width() - seg)
-                            * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos());
-                    let bar =
-                        Rect::from_min_size(pos2(x, rect.top()), vec2(seg, rect.height()));
-                    p.rect_filled(bar, CornerRadius::same(2), ACCENT);
-                    ui.ctx().request_repaint();
+                    if let Some(progress) = self.install_progress {
+                        let frac = (progress / 100.0).clamp(0.0, 1.0);
+                        let width = (rect.width() * frac).max(rect.height());
+                        let bar = Rect::from_min_size(rect.min, vec2(width, rect.height()));
+                        p.rect_filled(bar, CornerRadius::same(2), ACCENT);
+                    } else {
+                        let t = ui.input(|i| i.time) as f32;
+                        let seg = rect.width() * 0.32;
+                        let phase = (t * 0.8).fract();
+                        let x = rect.left()
+                            + (rect.width() - seg)
+                                * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos());
+                        let bar =
+                            Rect::from_min_size(pos2(x, rect.top()), vec2(seg, rect.height()));
+                        p.rect_filled(bar, CornerRadius::same(2), ACCENT);
+                        ui.ctx().request_repaint();
+                    }
                 } else {
                     // CustomTkinter keeps a rounded accent cap visible at value 0.
                     let cap =

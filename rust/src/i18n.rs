@@ -7,6 +7,32 @@ mod table {
 /// Temporary strings used by the Rust port while a phase is still in progress.
 /// They are kept separate from the Python translation table on purpose.
 const ES_EXTRA: &[(&str, &str)] = &[
+    (
+        "Native protocol stack: ready",
+        "Pila de protocolo nativa: lista",
+    ),
+    ("install worker stopped", "el proceso de instalación se detuvo"),
+    (
+        "Opening RSD connection to {address}:{port}...",
+        "Abriendo conexión RSD a {address}:{port}...",
+    ),
+    (
+        "RSD ready: {count} services; streaming conduit on port {port}",
+        "RSD lista: {count} servicios; conductor de streaming en el puerto {port}",
+    ),
+    (
+        "Connected to streaming conduit; ready to upload {count} entries ({original} original)",
+        "Conectado al conductor de streaming; listo para subir {count} entradas ({original} originales)",
+    ),
+    (
+        "Uploading {name} ({size:.1} MB)...",
+        "Subiendo {name} ({size:.1} MB)...",
+    ),
+    (
+        "Upload complete. Installing...",
+        "Subida completa. Instalando...",
+    ),
+    ("Stage: {status}", "Fase: {status}"),
     ("WIP", "EN CURSO"),
     ("protocol", "protocolo"),
     ("Port pending — coming in a later phase", "Pendiente de portar — llegará en una fase posterior"),
@@ -15,6 +41,15 @@ const ES_EXTRA: &[(&str, &str)] = &[
         "Pila de protocolo nativa: pendiente de portar (próxima fase)",
     ),
     ("zsign worker stopped", "el proceso de zsign se detuvo"),
+    (
+        "Pairing record not found — pair the Apple TV first",
+        "No se encontró el registro de emparejamiento: empareja primero el Apple TV",
+    ),
+    (
+        "Tunnel service not found — is the Apple TV paired?",
+        "No se encontró el servicio del túnel: ¿está emparejado el Apple TV?",
+    ),
+    ("Tunnel closed", "Túnel cerrado"),
 ];
 
 fn detect_language() -> &'static str {
