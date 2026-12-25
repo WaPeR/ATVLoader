@@ -205,6 +205,14 @@ _ES = {
     "Select an IPA first": "Selecciona primero una IPA",
     "Select a .p12 certificate": "Selecciona un certificado .p12",
     "Select a provisioning profile": "Selecciona un perfil de aprovisionamiento",
+    "zsign not found — install it on PATH or place it in bin/": "No se encontró zsign: instálalo en PATH o ponlo en bin/",
+    "zsign executable not found": "No se encontró el ejecutable zsign",
+    "pymobiledevice3 missing — run ./run-linux.sh": "Falta pymobiledevice3: ejecuta ./run-linux.sh",
+    "Start the tunnel with sudo": "Inicia el túnel con sudo",
+    "sudo missing": "falta sudo",
+    "sudo is required to start the tunnel on Linux.": "Se necesita sudo para iniciar el túnel en Linux.",
+    "If sudo asks for a password, enter it in the terminal running ATVLoader.": "Si sudo pide una contraseña, escríbela en la terminal donde abriste ATVLoader.",
+    "Tunnel timed out (60s) — check the terminal and make sure the Apple TV is paired": "El túnel agotó el tiempo (60 s): revisa la terminal y comprueba el emparejamiento",
     "zsign.exe not found": "No se encontró zsign.exe",
     "No device": "Sin dispositivo",
     "Scan for devices first": "Busca dispositivos primero",
@@ -373,6 +381,10 @@ def _is_fatal_tunnel_error(message):
 
 def _pairing_records_dir():
     """Folder where pymobiledevice3 keeps its remote pairing records."""
+    if platform.system() == "Linux":
+        from pymobiledevice3.common import get_home_folder
+
+        return get_home_folder()
     return Path.home() / ".pymobiledevice3"
 
 
@@ -443,6 +455,12 @@ def get_app_dir():
 
 def find_zsign():
     app_dir = get_app_dir()
+    if platform.system() == "Linux":
+        for candidate in (Path(app_dir) / "zsign", Path(app_dir) / "bin" / "zsign", shutil.which("zsign")):
+            if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return os.path.abspath(candidate)
+        return None
+
     for c in [os.path.join(app_dir, "zsign.exe"), os.path.join(app_dir, "zsign"),
               os.path.join(app_dir, "bin", "zsign.exe"), os.path.join(os.getcwd(), "zsign.exe"),
               shutil.which("zsign")]:
@@ -604,7 +622,7 @@ def _kill_stale_tunnels():
                 )
             if pids:
                 log.info(f"Killed {len(pids)} stale tunnel process(es)")
-        else:
+        elif platform.system() != "Linux":
             subprocess.run(["pkill", "-f", "pymobiledevice3.*start-tunnel"],
                            capture_output=True, timeout=10)
     except Exception as e:
@@ -614,6 +632,14 @@ def _start_tunnel_once(udid=None, progress_callback=None):
     """Single tunnel attempt. Returns (ok, msg, process, address, port)."""
     python = get_python()
     cmd = [python, "-m", "pymobiledevice3", "remote", "start-tunnel", "-t", "wifi", "--script-mode"]
+
+    if platform.system() == "Linux" and not is_admin():
+        sudo = shutil.which("sudo")
+        if not sudo:
+            return False, tr("sudo is required to start the tunnel on Linux."), None, None, None
+        cmd.insert(0, sudo)
+        if os.environ.get("XDG_DATA_HOME"):
+            cmd.insert(1, "--preserve-env=XDG_DATA_HOME")
 
     # skip device prompt if we know the udid
     if udid:
@@ -690,6 +716,8 @@ def _start_tunnel_once(udid=None, progress_callback=None):
                                              address=rsd_address, port=rsd_port))
                     return True, tr("Tunnel active"), proc, rsd_address, rsd_port
         except TimeoutError:
+            if platform.system() == "Linux":
+                return False, tr("Tunnel timed out (60s) — check the terminal and make sure the Apple TV is paired"), None, None, None
             return False, tr("Tunnel timed out (60s) — make sure you run as admin "
                              "and the Apple TV is paired"), None, None, None
 
@@ -707,18 +735,21 @@ def _start_tunnel_once(udid=None, progress_callback=None):
 
 def start_tunnel(udid=None, max_retries=3, progress_callback=None):
     """Start tunnel with auto-retry. Kills stale processes and retries on failure."""
+    linux = platform.system() == "Linux"
     for attempt in range(1, max_retries + 1):
         if attempt > 1:
             if progress_callback:
-                progress_callback(tr("Retry {attempt}/{total} — killing stale processes and waiting...",
-                                     attempt=attempt, total=max_retries))
-            _kill_stale_tunnels()
+                message = ("Attempt {attempt}/{total}..." if linux else
+                           "Retry {attempt}/{total} — killing stale processes and waiting...")
+                progress_callback(tr(message, attempt=attempt, total=max_retries))
+            if not linux:
+                _kill_stale_tunnels()
             time.sleep(3)
 
         if progress_callback:
             if attempt == 1:
                 progress_callback(tr("Starting tunnel..."))
-            else:
+            elif not linux:
                 progress_callback(tr("Attempt {attempt}/{total}...", attempt=attempt, total=max_retries))
 
         ok, msg, proc, addr, port = _start_tunnel_once(udid=udid, progress_callback=progress_callback)
@@ -1111,7 +1142,8 @@ class TipsCard(ctk.CTkFrame):
         for text in (
             tr("Signed apps go to ~/ATVLoader"),
             tr("Pair again every session"),
-            tr("Run as administrator for the tunnel"),
+            tr("Start the tunnel with sudo" if platform.system() == "Linux"
+               else "Run as administrator for the tunnel"),
             tr("Everything stays local"),
         ):
             ctk.CTkLabel(self, text=f"·  {text}", font=(F_UI, 10), height=18,
@@ -1274,7 +1306,7 @@ class ATVLoaderApp(ctk.CTk):
         self.chip_zsign.pack(side="left", padx=(0, 8))
         self.chip_pmd = StatusChip(chips, "pymobiledevice3")
         self.chip_pmd.pack(side="left", padx=(0, 8))
-        self.chip_admin = StatusChip(chips, "admin")
+        self.chip_admin = StatusChip(chips, "sudo" if platform.system() == "Linux" else "admin")
         self.chip_admin.pack(side="left")
 
         self.scroll = ctk.CTkScrollableFrame(
@@ -1471,14 +1503,18 @@ class ATVLoaderApp(ctk.CTk):
             self.logp.append(f"zsign: {s.zsign_path}")
         else:
             self.chip_zsign.set("err", tr("zsign missing"))
-            self.logp.append(tr("zsign not found — place zsign.exe next to ATVLoader.exe"), "warning")
+            hint = ("zsign not found — install it on PATH or place it in bin/" if platform.system() == "Linux"
+                    else "zsign not found — place zsign.exe next to ATVLoader.exe")
+            self.logp.append(tr(hint), "warning")
 
         if importlib.util.find_spec("pymobiledevice3"):
             self.chip_pmd.set("ok")
             self.logp.append("pymobiledevice3 OK")
         else:
             self.chip_pmd.set("err", tr("pymobiledevice3 missing"))
-            self.logp.append(tr("pymobiledevice3 missing — run SETUP_DEPS.bat"), "error")
+            hint = ("pymobiledevice3 missing — run ./run-linux.sh" if platform.system() == "Linux"
+                    else "pymobiledevice3 missing — run SETUP_DEPS.bat")
+            self.logp.append(tr(hint), "error")
 
         if importlib.util.find_spec("zeroconf"):
             self.logp.append("zeroconf OK")
@@ -1486,7 +1522,12 @@ class ATVLoaderApp(ctk.CTk):
             self.logp.append(tr("zeroconf missing"), "warning")
 
         self.logp.append(tr("Platform: {platform}", platform=platform.system()))
-        if is_admin():
+        if platform.system() == "Linux":
+            if shutil.which("sudo"):
+                self.chip_admin.set("ok")
+            else:
+                self.chip_admin.set("err", tr("sudo missing"))
+        elif is_admin():
             self.chip_admin.set("ok")
             self.logp.append(tr("Running as Administrator ✓"), "success")
         else:
@@ -1560,7 +1601,8 @@ class ATVLoaderApp(ctk.CTk):
         if not prov:
             return messagebox.showwarning(tr("Missing"), tr("Select a provisioning profile"))
         if not s.zsign_path:
-            return messagebox.showerror(tr("Missing"), tr("zsign.exe not found"))
+            error = "zsign executable not found" if platform.system() == "Linux" else "zsign.exe not found"
+            return messagebox.showerror(tr("Missing"), tr(error))
 
         out = os.path.join(s.output_dir, f"signed_{Path(ipa).stem}.ipa")
         self.sign_btn.configure(state="disabled", text=tr("Signing..."))
@@ -1668,13 +1710,23 @@ class ATVLoaderApp(ctk.CTk):
 
     # ── tunnel ──
     def _tunnel(self):
-        if not is_admin():
+        if platform.system() == "Linux":
+            if not is_admin() and not shutil.which("sudo"):
+                messagebox.showwarning(tr("Admin Required"), tr("sudo is required to start the tunnel on Linux."))
+                return
+            if not is_admin():
+                self._l(tr("If sudo asks for a password, enter it in the terminal running ATVLoader."), "warning")
+        elif not is_admin():
             messagebox.showwarning(
                 tr("Admin Required"),
                 tr("Tunnel requires Administrator privileges.\n\n"
                    "Close ATVLoader, right-click the .exe, and select 'Run as administrator'."))
             return
 
+        if platform.system() == "Linux":
+            _terminate_process(self.app_state.tunnel_proc)
+            self.app_state.tunnel_proc = None
+            self.app_state.rsd_address = self.app_state.rsd_port = None
         self.tun_b.configure(state="disabled", text=tr("Starting..."))
         self.step3.set_status(tr("Connecting..."), C["warn"])
         self._set_busy(True)

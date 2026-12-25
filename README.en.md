@@ -4,10 +4,10 @@
 
 [![Release](https://img.shields.io/github/v/release/WaPeR/ATVLoader?color=7b5cff&label=release)](https://github.com/WaPeR/ATVLoader/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-2ee6a8)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows-0078d4)](#requirements)
-[![Python](https://img.shields.io/badge/python-3.10%2B-ffb020)](#requirements)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078d4)](#requirements-on-windows)
+[![Python](https://img.shields.io/badge/python-3.10%2B-ffb020)](#requirements-on-windows)
 
-Sideload tvOS apps to your Apple TV from Windows. **No Mac, no Xcode.**
+Sideload tvOS apps to your Apple TV from Windows or Linux. **No Mac, no Xcode.**
 
 <p align="center">
   <img src="docs/screenshot.en.png" width="72%" alt="ATVLoader: steps 1-2 on the left, 3-4 and the log on the right">
@@ -16,7 +16,7 @@ Sideload tvOS apps to your Apple TV from Windows. **No Mac, no Xcode.**
 ## Features
 
 - Two-column desktop UI (steps and log always in view), with dependency status (`zsign`, `pymobiledevice3`, admin) and visible progress.
-- **UI in your language**: Spanish when Windows is in Spanish, English for every other language. You can force it with `ATVLOADER_LANG=es` or `ATVLOADER_LANG=en`.
+- **UI in your language**: Spanish when the system is in Spanish, English for every other language. You can force it with `ATVLOADER_LANG=es` or `ATVLOADER_LANG=en`.
 - IPA signing with [zsign](https://github.com/zhlynn/zsign).
 - Discovers your Apple TV over Bonjour and pairs it with the on-screen PIN.
 - Opens the tunnel with `pymobiledevice3` and installs the signed app.
@@ -25,7 +25,7 @@ Sideload tvOS apps to your Apple TV from Windows. **No Mac, no Xcode.**
 - Rotating log at `%USERPROFILE%\ATVLoader\logs\atvloader.log`.
 - Everything runs locally: nothing is sent to external servers.
 
-## Requirements
+## Requirements on Windows
 
 - Windows 10/11
 - Python 3.10+ (https://python.org — **check "Add to PATH"** during install)
@@ -56,7 +56,7 @@ Without a paid Apple Developer account (or equivalent signing service), you cann
 2. Download the release zip and extract to a folder
 3. Run `SETUP_DEPS.bat` (installs pymobiledevice3 and other dependencies)
 
-## Usage
+## Usage on Windows
 
 1. **Run ATVLoader.exe as Administrator** (right-click → Run as administrator)
    - ⚠️ Admin is **required** for the tunnel step — it will fail otherwise
@@ -68,6 +68,23 @@ Without a paid Apple Developer account (or equivalent signing service), you cann
    - Click **Pair** — **you need to pair every session** (enter the 6-digit PIN from your TV). Re-pairing overwrites the old one, no duplicates.
    - Click **Start Tunnel** (requires admin privileges) — automatically retries up to 3 times if it fails
 5. **Install** — pushes the signed app to your Apple TV
+
+## Linux
+
+1. Install Python 3.10+, Tkinter, virtual environment support, and `sudo`. On Debian/Ubuntu:
+
+   ```sh
+   sudo apt install python3 python3-venv python3-tk sudo
+   ```
+
+2. Install a native [zsign](https://github.com/zhlynn/zsign) build on your `PATH`, or copy the executable to `bin/zsign` inside the repository and make it executable (`chmod +x bin/zsign`).
+3. From a terminal in your desktop session, run:
+
+   ```sh
+   ./run-linux.sh
+   ```
+
+The launcher creates `.venv` and installs Python dependencies on first run and whenever `requirements.txt` changes. When you click **Start Tunnel**, `sudo` may prompt for your password in that terminal. The tunnel requires the system TUN device (`/dev/net/tun`). The GUI, pairing, signing, and installation run as your regular user. The signed IPA and log are saved under `~/ATVLoader/`.
 
 ## Troubleshooting
 
