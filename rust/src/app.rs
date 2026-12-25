@@ -89,28 +89,6 @@ impl StepState {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ChipState {
-    Neutral,
-    Ok,
-    Err,
-}
-
-#[derive(Clone)]
-struct Chip {
-    label: String,
-    state: ChipState,
-}
-
-impl Chip {
-    fn new(label: impl Into<String>, state: ChipState) -> Self {
-        Self {
-            label: label.into(),
-            state,
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Level {
     Info,
@@ -199,9 +177,6 @@ pub struct AtvApp {
     install_rx: Option<mpsc::Receiver<InstallMsg>>,
     install_progress: Option<f32>,
     log_file: Option<PathBuf>,
-    chip_zsign: Chip,
-    chip_proto: Chip,
-    chip_admin: Chip,
     step1: StepState,
     step2: StepState,
     step3: StepState,
@@ -259,9 +234,6 @@ impl AtvApp {
             log_file: std::env::var_os("ATVLOADER_LOG_FILE")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            chip_zsign: Chip::new("zsign", ChipState::Neutral),
-            chip_proto: Chip::new("native", ChipState::Neutral),
-            chip_admin: Chip::new("administrator", ChipState::Neutral),
             step1: StepState::new(),
             step2: StepState::new(),
             step3: StepState::new(),
@@ -274,10 +246,8 @@ impl AtvApp {
 
     fn check_environment(&mut self) {
         if let Some(path) = &self.zsign_path {
-            self.chip_zsign = Chip::new("zsign", ChipState::Ok);
             self.log(format!("zsign: {}", path.display()), Level::Info);
         } else {
-            self.chip_zsign = Chip::new(tr("zsign missing"), ChipState::Err);
             self.log(
                 tr("zsign not found — place zsign.exe next to ATVLoader.exe"),
                 Level::Warning,
@@ -287,7 +257,6 @@ impl AtvApp {
             }
         }
 
-        self.chip_proto = Chip::new(tr("native"), ChipState::Ok);
         self.log(tr("Native protocol stack: ready"), Level::Info);
 
         self.log(
@@ -295,10 +264,8 @@ impl AtvApp {
             Level::Info,
         );
         if widgets::is_admin() {
-            self.chip_admin = Chip::new(tr("administrator"), ChipState::Ok);
             self.log(tr("Running as Administrator ✓"), Level::Success);
         } else {
-            self.chip_admin = Chip::new(tr("not administrator"), ChipState::Err);
             self.log(
                 tr("NOT running as admin — tunnel step will fail! Restart as admin."),
                 Level::Warning,
@@ -386,52 +353,6 @@ impl AtvApp {
             tk_mono_bold(ppp, 10.0),
             ACCENT_H,
         );
-
-        // status chips to the left of the version chip
-        let chips = [&self.chip_zsign, &self.chip_proto, &self.chip_admin];
-        let text_font = tk_ui(ppp, 11.0);
-        let dot_font = tk_ui(ppp, 9.0);
-        let mut widths = [0.0f32; 3];
-        for (i, chip) in chips.iter().enumerate() {
-            let tw = widgets::text_width(ui, &chip.label, text_font.clone());
-            widths[i] = 10.0 + 12.0 + 4.667 + tw + 10.0;
-        }
-        let gap = 8.0;
-        let total = widths[0] + widths[1] + widths[2] + gap * 2.0;
-        let mut x = vrect.left() - 12.0 - total;
-        let ch = 28.0;
-        let y = top + 16.667;
-        for (i, chip) in chips.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(x, y), vec2(widths[i], ch));
-            p.rect_filled(r, CornerRadius::same(9), SURFACE);
-            p.rect_stroke(
-                r,
-                CornerRadius::same(9),
-                Stroke::new(1.0, BORDER),
-                StrokeKind::Inside,
-            );
-            let dot_color = match chip.state {
-                ChipState::Ok => OK,
-                ChipState::Err => ERR,
-                ChipState::Neutral => MUTED,
-            };
-            let txt_color = if chip.state == ChipState::Ok { TEXT } else { DIM };
-            p.text(
-                pos2(r.left() + 16.0, r.center().y),
-                Align2::CENTER_CENTER,
-                "●",
-                dot_font.clone(),
-                dot_color,
-            );
-            p.text(
-                pos2(r.left() + 26.667, r.center().y),
-                Align2::LEFT_CENTER,
-                &chip.label,
-                text_font.clone(),
-                txt_color,
-            );
-            x += widths[i] + gap;
-        }
     }
 
     // ── helpers for state ─────────────────────────────────────────────────
