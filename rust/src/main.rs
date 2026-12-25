@@ -129,9 +129,9 @@ fn main() -> eframe::Result {
     if selftest_install.is_some() || selftest_tunnel.is_some() {
         let ip = selftest_tunnel
             .or_else(|| std::env::var("ATVLOADER_SELFTEST_IP").ok())
-            .unwrap_or_else(|| "192.168.1.102".to_string());
+            .unwrap_or_else(|| "192.0.2.10".to_string());
         let id = std::env::var("ATVLOADER_SELFTEST_ID")
-            .unwrap_or_else(|_| "DB8C60DE-EF77-44E9-B4E4-9496D63B1FD0".to_string());
+            .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".to_string());
         let log_path = std::env::var("ATVLOADER_SELFTEST_LOG").unwrap_or_else(|_| {
             std::env::temp_dir()
                 .join("atvloader_selftest.log")

@@ -605,7 +605,7 @@ mod tests {
         txt.push(entry.len() as u8);
         txt.extend_from_slice(entry);
         push_rr(&mut packet, instance, 16, &txt);
-        push_rr(&mut packet, target, 1, &[192, 168, 1, 50]);
+        push_rr(&mut packet, target, 1, &[192, 0, 2, 50]);
 
         let parsed = parse_packet(&packet).unwrap();
         let mut state = DnsState::new(normalize(service));
@@ -614,7 +614,7 @@ mod tests {
         assert_eq!(devices.len(), 1);
         let d = &devices[0];
         assert_eq!(d.name, "Living Room");
-        assert_eq!(d.address, "192.168.1.50");
+        assert_eq!(d.address, "192.0.2.50");
         assert_eq!(d.port, 49152);
         assert_eq!(d.identifier, "AA:BB:CC:DD:EE:FF");
     }

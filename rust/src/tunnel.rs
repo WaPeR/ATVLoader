@@ -501,9 +501,9 @@ mod tests {
     #[ignore]
     fn real_tv_tunnel_control_probe() {
         let address =
-            std::env::var("ATVLOADER_TEST_IP").unwrap_or_else(|_| "192.168.1.102".to_string());
+            std::env::var("ATVLOADER_TEST_IP").unwrap_or_else(|_| "192.0.2.10".to_string());
         let identifier = std::env::var("ATVLOADER_TEST_ID")
-            .unwrap_or_else(|_| "06EA6F23-3AD9-43BD-AF78-C07C3611EA9B".to_string());
+            .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".to_string());
         let opened = open_tunnel_streams(&address, &identifier, &|msg| println!("[progress] {msg}"))
             .expect("tunnel control handshake");
         println!(

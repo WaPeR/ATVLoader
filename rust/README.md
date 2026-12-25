@@ -25,10 +25,12 @@ repositorio (se incrusta en el `.exe`); `assets/wintun.dll` ya está en el repos
 
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-cargo build --release --manifest-path rust\Cargo.toml
+.\rust\build-release.ps1
 ```
 
-El ejecutable queda en `rust\target\release\ATVLoader.exe`.
+El ejecutable queda en `rust\target\release\ATVLoader.exe`. El script recompila con
+`--remap-path-prefix` para que el binario no incruste rutas ni nombres de usuario locales.
+También se puede compilar directamente con `cargo build --release --manifest-path rust\Cargo.toml`.
 
 Para incrustar además un manifiesto `requireAdministrator` en el `.exe` (empaquetado final):
 
@@ -53,7 +55,7 @@ lanzan con variables de entorno (requieren administrador y un Apple TV emparejad
 
 ```powershell
 # Túnel + comprobación TCP contra el RSD
-$env:ATVLOADER_SELFTEST_TUNNEL = "192.168.1.102"
+$env:ATVLOADER_SELFTEST_TUNNEL = "192.0.2.10"
 $env:ATVLOADER_SELFTEST_ID = "<id-del-registro-de-emparejamiento>"
 
 # Túnel + sondeo RSD + instalación de una IPA firmada

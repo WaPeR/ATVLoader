@@ -57,7 +57,7 @@ The Python-based 1.3 source (including the community Linux support in `run-linux
 - Signing: [zsign](https://github.com/zhlynn/zsign) (MIT License).
 - Wintun: [Wintun](https://www.wintun.net/) by WireGuard LLC (GPL-2.0).
 - Protocols and reference: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (GPL-3.0).
-- UI, icon and fork changes: **WaPeR** (`Mod. by WaPeR` in the header).
+- UI, icon and fork changes: **WaPeR**.
 - Linux support for the Python version: **SoyKhaler**.
 - Original fork: [schultzyyy271/ATVLoader](https://github.com/schultzyyy271/ATVLoader).
 
