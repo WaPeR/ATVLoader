@@ -14,6 +14,7 @@ const ES_EXTRA: &[(&str, &str)] = &[
         "Native protocol stack: pending port (next phase)",
         "Pila de protocolo nativa: pendiente de portar (próxima fase)",
     ),
+    ("zsign worker stopped", "el proceso de zsign se detuvo"),
 ];
 
 fn detect_language() -> &'static str {

@@ -4,6 +4,7 @@ mod app;
 mod i18n;
 mod theme;
 mod widgets;
+mod zsign;
 
 fn main() -> eframe::Result {
     let (rgba, w, h) = theme::icon_rgba(256);

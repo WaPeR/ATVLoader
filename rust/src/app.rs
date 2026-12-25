@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::Arc;
+use std::thread;
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
@@ -10,6 +12,7 @@ use eframe::egui::{
 use crate::i18n::{tr, trf};
 use crate::theme::*;
 use crate::widgets;
+use crate::zsign;
 
 pub const VERSION: &str = "1.3";
 
@@ -110,8 +113,12 @@ enum Level {
     Info,
     Success,
     Warning,
-    #[allow(dead_code)]
     Error,
+}
+
+enum SignOutcome {
+    Ok { output: String },
+    Err(String),
 }
 
 struct LogEntry {
@@ -132,6 +139,8 @@ struct Metrics {
 pub struct AtvApp {
     icon_tex: TextureHandle,
     zsign_path: Option<PathBuf>,
+    zsign_error: Option<String>,
+    output_dir: PathBuf,
     ipa_path: Option<String>,
     p12_path: Option<String>,
     prov_path: Option<String>,
@@ -139,7 +148,11 @@ pub struct AtvApp {
     show_pw: bool,
     bundle_id: String,
     signed_ipa: Option<String>,
+    rsd_address: Option<String>,
+    rsd_port: Option<u16>,
     busy: bool,
+    signing: bool,
+    sign_rx: Option<mpsc::Receiver<SignOutcome>>,
     chip_zsign: Chip,
     chip_proto: Chip,
     chip_admin: Chip,
@@ -158,10 +171,17 @@ impl AtvApp {
             .egui_ctx
             .load_texture("app_icon", color_image, egui::TextureOptions::LINEAR);
 
-        let zsign_path = find_zsign();
+        let (zsign_path, zsign_error) = match zsign::resolve_zsign() {
+            Ok(path) => (Some(path), None),
+            Err(err) => (None, Some(err)),
+        };
+        let output_dir = home_dir().join("ATVLoader");
+        let _ = std::fs::create_dir_all(&output_dir);
         let mut app = Self {
             icon_tex,
             zsign_path: zsign_path.clone(),
+            zsign_error,
+            output_dir,
             ipa_path: None,
             p12_path: None,
             prov_path: None,
@@ -169,7 +189,11 @@ impl AtvApp {
             show_pw: false,
             bundle_id: String::new(),
             signed_ipa: None,
+            rsd_address: None,
+            rsd_port: None,
             busy: false,
+            signing: false,
+            sign_rx: None,
             chip_zsign: Chip::new("zsign", ChipState::Neutral),
             chip_proto: Chip::new("protocol", ChipState::Neutral),
             chip_admin: Chip::new("admin", ChipState::Neutral),
@@ -193,6 +217,9 @@ impl AtvApp {
                 tr("zsign not found — place zsign.exe next to ATVLoader.exe"),
                 Level::Warning,
             );
+            if let Some(err) = &self.zsign_error {
+                self.log(format!("zsign: {err}"), Level::Warning);
+            }
         }
 
         // The native protocol stack arrives in the following phases.
@@ -341,6 +368,8 @@ impl AtvApp {
     // ── helpers for state ─────────────────────────────────────────────────
     fn signed_ready(&self) -> bool {
         self.signed_ipa.is_some()
+            && self.rsd_address.is_some()
+            && self.rsd_port.is_some()
     }
 
     // ── content ───────────────────────────────────────────────────────────
@@ -580,17 +609,125 @@ impl AtvApp {
 
         // sign button
         let sign_rect = Rect::from_min_size(pos2(x, y), vec2(w, 42.0));
-        let sign_label = tr("Sign IPA");
+        let sign_label = if self.signing {
+            tr("Signing...")
+        } else {
+            tr("Sign IPA")
+        };
         if widgets::button(
             ui,
             sign_rect,
             "sign",
             &sign_label,
             13.0,
-            !self.busy,
+            !self.signing,
             widgets::primary_look(10),
         ) {
-            self.wip_action(&sign_label);
+            let ctx = ui.ctx().clone();
+            self.start_sign(&ctx);
+        }
+    }
+
+    fn start_sign(&mut self, ctx: &egui::Context) {
+        let Some(ipa) = self.ipa_path.clone() else {
+            show_dialog(tr("Missing"), tr("Select an IPA first"), false);
+            return;
+        };
+        let Some(p12) = self.p12_path.clone() else {
+            show_dialog(tr("Missing"), tr("Select a .p12 certificate"), false);
+            return;
+        };
+        let Some(prov) = self.prov_path.clone() else {
+            show_dialog(tr("Missing"), tr("Select a provisioning profile"), false);
+            return;
+        };
+        let Some(zsign_path) = self.zsign_path.clone() else {
+            show_dialog(tr("Missing"), tr("zsign.exe not found"), true);
+            return;
+        };
+
+        let stem = Path::new(&ipa)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "app".to_string());
+        let output_path = self.output_dir.join(format!("signed_{stem}.ipa"));
+
+        self.signing = true;
+        self.busy = true;
+        self.step2.reset();
+        self.step2.set_status(tr("Signing..."), WARN);
+        self.log(tr("Signing..."), Level::Info);
+        self.log(tr("Signing IPA with zsign..."), Level::Info);
+
+        let bid = self.bundle_id.trim().to_string();
+        let req = zsign::SignRequest {
+            zsign_path,
+            ipa_path: PathBuf::from(ipa),
+            p12_path: PathBuf::from(p12),
+            password: self.password.clone(),
+            provision_path: PathBuf::from(prov),
+            output_path: output_path.clone(),
+            bundle_id: if bid.is_empty() { None } else { Some(bid) },
+        };
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let outcome = match zsign::sign_ipa(&req) {
+                Ok(_) => SignOutcome::Ok {
+                    output: output_path.to_string_lossy().into_owned(),
+                },
+                Err(message) => SignOutcome::Err(message),
+            };
+            let _ = tx.send(outcome);
+            ctx.request_repaint();
+        });
+        self.sign_rx = Some(rx);
+    }
+
+    fn poll_sign(&mut self) {
+        let Some(rx) = self.sign_rx.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.signing = false;
+                self.busy = false;
+                match outcome {
+                    SignOutcome::Ok { output } => {
+                        self.signed_ipa = Some(output.clone());
+                        self.step2.mark_ok();
+                        self.step2.set_status(tr("Signed ✓"), OK);
+                        self.log(
+                            trf("Signed: {path}", &[("path", output)]),
+                            Level::Success,
+                        );
+                    }
+                    SignOutcome::Err(message) => {
+                        self.step2.mark_err();
+                        self.step2.set_status(tr("Failed"), ERR);
+                        self.log(
+                            trf("Failed: {message}", &[("message", message)]),
+                            Level::Error,
+                        );
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.sign_rx = Some(rx);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.signing = false;
+                self.busy = false;
+                self.step2.mark_err();
+                self.step2.set_status(tr("Failed"), ERR);
+                self.log(
+                    trf(
+                        "Failed: {message}",
+                        &[("message", "zsign worker stopped".to_string())],
+                    ),
+                    Level::Error,
+                );
+            }
         }
     }
 
@@ -863,6 +1000,7 @@ impl AtvApp {
 
 impl eframe::App for AtvApp {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_sign();
         // progress bar panel at the bottom
         egui::Panel::bottom("progress_panel")
             .show_separator_line(false)
@@ -1127,33 +1265,28 @@ fn file_picker(
     None
 }
 
-fn find_zsign() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let exe_dir = exe.parent()?;
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    candidates.push(exe_dir.join("zsign.exe"));
-    candidates.push(exe_dir.join("bin").join("zsign.exe"));
-    // development convenience: walk up to the repository root
-    let mut dir = exe_dir;
-    for _ in 0..4 {
-        if let Some(parent) = dir.parent() {
-            candidates.push(parent.join("zsign.exe"));
-            dir = parent;
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("zsign.exe"));
-    }
-    if let Some(paths) = std::env::var_os("PATH") {
-        for entry in std::env::split_paths(&paths) {
-            candidates.push(entry.join("zsign.exe"));
-        }
-    }
-    candidates.into_iter().find(|c| c.is_file())
+fn home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
-#[allow(dead_code)]
-fn run_reset(step: &mut StepState) {
-    step.reset();
-    let _ = step.mark_err();
+fn show_dialog(title: String, message: String, error: bool) {
+    let level = if error {
+        rfd::MessageLevel::Error
+    } else {
+        rfd::MessageLevel::Warning
+    };
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(message)
+        .set_level(level)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
 }
