@@ -22,7 +22,7 @@ pub struct AppleTvDevice {
 pub fn discover_apple_tvs(timeout: Duration) -> Result<Vec<AppleTvDevice>, String> {
     let mut last_error = None;
     for service in SERVICE_TYPES {
-        match browse_service(service, timeout) {
+        match browse_service(service, timeout, false) {
             Ok(devices) => {
                 if !devices.is_empty() {
                     return Ok(devices);
@@ -37,7 +37,25 @@ pub fn discover_apple_tvs(timeout: Duration) -> Result<Vec<AppleTvDevice>, Strin
     }
 }
 
-fn browse_service(service: &str, timeout: Duration) -> Result<Vec<AppleTvDevice>, String> {
+/// Re-discover one device right before pairing so we get its current
+/// (frequently rotating) manual-pairing port. Returns as soon as the service
+/// record is complete instead of waiting for the whole browse window.
+pub fn refresh_device(address: &str, timeout: Duration) -> Option<AppleTvDevice> {
+    for service in SERVICE_TYPES {
+        if let Ok(devices) = browse_service(service, timeout, true) {
+            if let Some(device) = devices.into_iter().find(|d| d.address == address) {
+                return Some(device);
+            }
+        }
+    }
+    None
+}
+
+fn browse_service(
+    service: &str,
+    timeout: Duration,
+    stop_on_first: bool,
+) -> Result<Vec<AppleTvDevice>, String> {
     let socket = UdpSocket::bind("0.0.0.0:0")
         .map_err(|e| format!("could not open UDP socket: {e}"))?;
     socket
@@ -69,6 +87,9 @@ fn browse_service(service: &str, timeout: Duration) -> Result<Vec<AppleTvDevice>
             Ok((len, _from)) => {
                 if let Ok(packet) = parse_packet(&buf[..len]) {
                     state.absorb(&packet);
+                    if stop_on_first && state.ready() {
+                        break;
+                    }
                 }
                 // Ask directly for missing SRV/TXT/A records in case the
                 // responder did not include them as additional records.
@@ -352,6 +373,13 @@ impl DnsState {
                 RData::Other => {}
             }
         }
+    }
+
+    fn ready(&self) -> bool {
+        self.ptr_instances.keys().any(|inst| match self.srvs.get(inst) {
+            Some((_, target)) => self.addrs.contains_key(&normalize(target)),
+            None => false,
+        })
     }
 
     fn into_devices(self) -> Vec<AppleTvDevice> {

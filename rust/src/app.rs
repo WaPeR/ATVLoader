@@ -11,6 +11,7 @@ use eframe::egui::{
 
 use crate::discovery::{self, AppleTvDevice};
 use crate::i18n::{tr, trf};
+use crate::pairing;
 use crate::theme::*;
 use crate::widgets;
 use crate::zsign;
@@ -127,6 +128,17 @@ enum ScanOutcome {
     Error(String),
 }
 
+enum PairMsg {
+    Log(String),
+    PinRequest,
+    Done(Result<(), String>),
+}
+
+struct PinDialogState {
+    input: String,
+    focus_pending: bool,
+}
+
 struct LogEntry {
     time: String,
     text: String,
@@ -165,6 +177,10 @@ pub struct AtvApp {
     scanning: bool,
     scan_rx: Option<mpsc::Receiver<ScanOutcome>>,
     dropdown_open: bool,
+    pairing: bool,
+    pair_rx: Option<mpsc::Receiver<PairMsg>>,
+    pin_tx: Option<mpsc::Sender<Option<String>>>,
+    pin_dialog: Option<PinDialogState>,
     chip_zsign: Chip,
     chip_proto: Chip,
     chip_admin: Chip,
@@ -212,6 +228,10 @@ impl AtvApp {
             scanning: false,
             scan_rx: None,
             dropdown_open: false,
+            pairing: false,
+            pair_rx: None,
+            pin_tx: None,
+            pin_dialog: None,
             chip_zsign: Chip::new("zsign", ChipState::Neutral),
             chip_proto: Chip::new("protocol", ChipState::Neutral),
             chip_admin: Chip::new("admin", ChipState::Neutral),
@@ -826,6 +846,122 @@ impl AtvApp {
         );
     }
 
+    fn start_pair(&mut self, ctx: &egui::Context) {
+        if self.pairing || self.busy {
+            return;
+        }
+        let Some(idx) = self.selected_device else {
+            show_dialog(tr("No device"), tr("Scan for devices first"), false);
+            return;
+        };
+        let Some(device) = self.devices.get(idx).cloned() else {
+            return;
+        };
+        self.pairing = true;
+        self.busy = true;
+        self.dropdown_open = false;
+        self.step3.set_status(tr("Pairing..."), WARN);
+        self.log(
+            trf(
+                "Pairing with {name}...",
+                &[("name", device.name.clone())],
+            ),
+            Level::Info,
+        );
+
+        let (tx, rx) = mpsc::channel::<PairMsg>();
+        let (pin_tx, pin_rx) = mpsc::channel::<Option<String>>();
+        self.pin_tx = Some(pin_tx);
+        let ctx2 = ctx.clone();
+        thread::spawn(move || {
+            let tx_log = tx.clone();
+            let ctx_log = ctx2.clone();
+            let progress = move |msg: &str| {
+                let _ = tx_log.send(PairMsg::Log(msg.to_string()));
+                ctx_log.request_repaint();
+            };
+            let tx_pin = tx.clone();
+            let ctx_pin = ctx2.clone();
+            let mut pin_provider = move || {
+                let _ = tx_pin.send(PairMsg::PinRequest);
+                ctx_pin.request_repaint();
+                match pin_rx.recv_timeout(std::time::Duration::from_secs(120)) {
+                    Ok(Some(pin)) => Some(pin),
+                    _ => None,
+                }
+            };
+            let result = pairing::pair_device(
+                &device.address,
+                device.port,
+                &device.identifier,
+                &progress,
+                &mut pin_provider,
+            );
+            let _ = tx.send(PairMsg::Done(result));
+            ctx2.request_repaint();
+        });
+        self.pair_rx = Some(rx);
+    }
+
+    fn poll_pair(&mut self) {
+        let Some(rx) = self.pair_rx.take() else {
+            return;
+        };
+        let mut finished: Option<Result<(), String>> = None;
+        loop {
+            match rx.try_recv() {
+                Ok(PairMsg::Log(msg)) => self.log(msg, Level::Info),
+                Ok(PairMsg::PinRequest) => {
+                    self.pin_dialog = Some(PinDialogState {
+                        input: String::new(),
+                        focus_pending: true,
+                    });
+                }
+                Ok(PairMsg::Done(result)) => {
+                    finished = Some(result);
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.pair_rx = Some(rx);
+                    break;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err("pairing worker stopped".to_string()));
+                    break;
+                }
+            }
+        }
+        if let Some(result) = finished {
+            self.finish_pair(result);
+        }
+    }
+
+    fn finish_pair(&mut self, result: Result<(), String>) {
+        self.pairing = false;
+        self.busy = false;
+        self.pin_dialog = None;
+        self.pin_tx = None;
+        self.pair_rx = None;
+        match result {
+            Ok(()) => {
+                if let Some(idx) = self.selected_device {
+                    if let Some(device) = self.devices.get_mut(idx) {
+                        device.paired = true;
+                    }
+                }
+                self.step3.set_status(tr("Paired"), OK);
+                self.log(tr("Paired!"), Level::Success);
+            }
+            Err(err) => {
+                self.step3.set_status(tr("Pairing failed"), ERR);
+                self.log(
+                    trf("Pairing failed: {error}", &[("error", err)]),
+                    Level::Error,
+                );
+            }
+        }
+    }
+
     fn draw_step3(&mut self, ui: &mut Ui, rect: Rect, hint: Arc<Galley>, hint_h: f32) {
         let ppp = ui.ctx().pixels_per_point();
         let content = draw_step_card(
@@ -853,7 +989,7 @@ impl AtvApp {
             DIM,
         );
         let dd = Rect::from_min_size(pos2(x + 72.0, y), vec2((w - 72.0).max(60.0), ROW_H));
-        let dd_clickable = !self.devices.is_empty();
+        let dd_clickable = !self.devices.is_empty() && !self.busy;
         let dd_resp = ui.interact(
             dd,
             ui.make_persistent_id("device-dropdown"),
@@ -1019,14 +1155,34 @@ impl AtvApp {
             "scan",
             &scan_label,
             12.0,
-            !self.scanning && !self.signing,
+            !self.busy,
             widgets::ghost_look(9),
         ) {
             let ctx = ui.ctx().clone();
             self.start_scan(&ctx);
         }
         let pair_rect = Rect::from_min_size(pos2(x + scan_w + BUTTON_GAP, y), vec2(pair_w, ROW_H));
-        let pair_label = tr("2. Pair");
+        let paired = self
+            .selected_device
+            .and_then(|i| self.devices.get(i))
+            .map(|d| d.paired)
+            .unwrap_or(false);
+        let pair_label = if self.pairing {
+            tr("Pairing...")
+        } else if paired {
+            tr("Paired ✓")
+        } else {
+            tr("2. Pair")
+        };
+        let pair_look = if paired && !self.pairing {
+            widgets::ButtonLook {
+                fg: OK,
+                border: Some(OK),
+                ..widgets::ghost_look(9)
+            }
+        } else {
+            widgets::ghost_look(9)
+        };
         if widgets::button(
             ui,
             pair_rect,
@@ -1034,9 +1190,10 @@ impl AtvApp {
             &pair_label,
             12.0,
             self.selected_device.is_some() && !self.busy,
-            widgets::ghost_look(9),
+            pair_look,
         ) {
-            self.wip_action(&pair_label);
+            let ctx = ui.ctx().clone();
+            self.start_pair(&ctx);
         }
         y += ROW_H + 8.0;
 
@@ -1207,12 +1364,157 @@ impl AtvApp {
             y += h;
         }
     }
+
+    fn draw_pin_dialog(&mut self, root_ui: &mut Ui) {
+        let Some(mut dialog) = self.pin_dialog.take() else {
+            return;
+        };
+        let ctx = root_ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let ppp = ctx.pixels_per_point();
+        let outer = Rect::from_center_size(screen.center(), vec2(430.0, 275.0));
+        let card = outer.shrink(14.0);
+        let area_id = root_ui.make_persistent_id("pin_dialog_area");
+        let mut closed = false;
+        let mut result: Option<Option<String>> = None;
+        egui::Area::new(area_id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(&ctx, |ui| {
+                let (bg_rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(
+                    bg_rect,
+                    CornerRadius::ZERO,
+                    Color32::from_black_alpha(130),
+                );
+                p.rect_filled(outer, CornerRadius::same(10), BG);
+                p.rect_stroke(
+                    outer,
+                    CornerRadius::same(10),
+                    Stroke::new(1.0, BORDER),
+                    StrokeKind::Inside,
+                );
+                p.rect_filled(card, CornerRadius::same(16), SURFACE);
+                p.rect_stroke(
+                    card,
+                    CornerRadius::same(16),
+                    Stroke::new(1.0, BORDER),
+                    StrokeKind::Inside,
+                );
+                p.text(
+                    pos2(card.center().x, card.top() + 32.0),
+                    Align2::CENTER_CENTER,
+                    tr("Enter the PIN from your Apple TV"),
+                    tk_bold(ppp, 15.0),
+                    TEXT,
+                );
+                p.text(
+                    pos2(card.center().x, card.top() + 54.0),
+                    Align2::CENTER_CENTER,
+                    tr("A 6-digit code is shown on your TV screen"),
+                    tk_ui(ppp, 11.0),
+                    DIM,
+                );
+                let entry_rect = Rect::from_center_size(
+                    pos2(card.center().x, card.top() + 112.0),
+                    vec2(220.0, 56.0),
+                );
+                p.rect_filled(entry_rect, CornerRadius::same(12), BG);
+                p.rect_stroke(
+                    entry_rect,
+                    CornerRadius::same(12),
+                    Stroke::new(2.0, ACCENT),
+                    StrokeKind::Inside,
+                );
+                let inner = Rect::from_min_max(
+                    pos2(entry_rect.left() + 12.0, entry_rect.top()),
+                    pos2(entry_rect.right() - 12.0, entry_rect.bottom()),
+                );
+                let edit_resp = ui
+                    .scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(inner)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| {
+                            let hint = egui::RichText::new("••••••")
+                                .font(tk_mono_bold(ppp, 30.0))
+                                .color(PLACEHOLDER);
+                            let edit = egui::TextEdit::singleline(&mut dialog.input)
+                                .id_salt("pin-input")
+                                .frame(egui::Frame::NONE)
+                                .font(tk_mono_bold(ppp, 30.0))
+                                .text_color(TEXT)
+                                .hint_text(hint)
+                                .align(Align2::CENTER_CENTER)
+                                .char_limit(6)
+                                .desired_width(f32::INFINITY)
+                                .margin(Margin::symmetric(0, 0));
+                            ui.add(edit)
+                        },
+                    )
+                    .inner;
+                if dialog.focus_pending {
+                    edit_resp.request_focus();
+                    dialog.focus_pending = false;
+                }
+                let row_y = card.bottom() - 20.0 - 38.0;
+                let btn_w = (card.width() - 48.0 - 12.0) / 2.0;
+                let cancel_rect =
+                    Rect::from_min_size(pos2(card.left() + 24.0, row_y), vec2(btn_w, 38.0));
+                let pair_rect = Rect::from_min_size(
+                    pos2(cancel_rect.right() + 12.0, row_y),
+                    vec2(btn_w, 38.0),
+                );
+                let cancel_label = tr("Cancel");
+                let pair_label = tr("Pair");
+                let cancel = widgets::button(
+                    ui,
+                    cancel_rect,
+                    "pin-cancel",
+                    &cancel_label,
+                    12.0,
+                    true,
+                    widgets::ghost_look(9),
+                );
+                let pair = widgets::button(
+                    ui,
+                    pair_rect,
+                    "pin-ok",
+                    &pair_label,
+                    13.0,
+                    true,
+                    widgets::primary_look(10),
+                );
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if cancel || escape {
+                    result = Some(None);
+                    closed = true;
+                } else if pair || enter {
+                    let pin = dialog.input.trim().to_string();
+                    result = Some(if pin.is_empty() { None } else { Some(pin) });
+                    closed = true;
+                }
+            });
+        if closed {
+            if let Some(pin) = result {
+                if let Some(tx) = self.pin_tx.take() {
+                    let _ = tx.send(pin);
+                }
+            }
+            self.pin_dialog = None;
+        } else {
+            self.pin_dialog = Some(dialog);
+        }
+    }
 }
 
 impl eframe::App for AtvApp {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_sign();
         self.poll_scan();
+        self.poll_pair();
         // progress bar panel at the bottom
         egui::Panel::bottom("progress_panel")
             .show_separator_line(false)
@@ -1312,6 +1614,7 @@ impl eframe::App for AtvApp {
                         self.draw_content(ui, content_rect, metrics);
                     });
             });
+        self.draw_pin_dialog(root_ui);
     }
 }
 

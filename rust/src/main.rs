@@ -3,6 +3,7 @@
 mod app;
 mod discovery;
 mod i18n;
+mod pairing;
 mod theme;
 mod widgets;
 mod zsign;
