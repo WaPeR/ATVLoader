@@ -7,10 +7,10 @@
 <p align="center"><strong>Instala apps de tvOS en tu Apple TV desde Windows.</strong><br>Sin Mac, sin Xcode y sin Python.</p>
 
 <p align="center">
-  <a href="https://github.com/WaPeR/ATVLoader/releases"><img src="https://img.shields.io/github/v/release/WaPeR/ATVLoader?style=flat-square&amp;color=7b5cff&amp;label=release" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2ee6a8?style=flat-square" alt="Licencia: GPL-3.0"></a>
-  <a href="#requisitos"><img src="https://img.shields.io/badge/platform-Windows-0078d4?style=flat-square" alt="Plataforma: Windows"></a>
-  <a href="#desarrollo"><img src="https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Hecho con Rust"></a>
+  <a href="https://github.com/WaPeR/ATVLoader/releases"><img src="docs/badges/release.svg" alt="Release"></a>
+  <a href="LICENSE"><img src="docs/badges/license.svg" alt="Licencia: GPL-3.0"></a>
+  <a href="#requisitos"><img src="docs/badges/platform.svg" alt="Plataforma: Windows"></a>
+  <a href="#desarrollo"><img src="docs/badges/built-with.svg" alt="Hecho con Rust"></a>
 </p>
 
 <p align="center"><strong>Español</strong> · <a href="README.en.md">English</a></p>
