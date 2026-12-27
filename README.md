@@ -27,7 +27,7 @@
 
 ATVLoader instala apps de tvOS (`.ipa`) en tu Apple TV desde un PC con Windows: firma la app con tu propio certificado y perfil de aprovisionamiento y la envía por la red local mediante un túnel RemotePairing. **Sin Mac, sin Xcode y sin Python.**
 
-La versión **1.5** es un puerto nativo en **Rust** con interfaz **egui/eframe**. Todo se ejecuta en local y no se envía nada a servidores externos.
+La versión **1.5** es un port nativo en **Rust** con interfaz **egui/eframe**. Todo se ejecuta en local y no se envía nada a servidores externos.
 
 ## Características
 
@@ -78,7 +78,7 @@ cargo build --release --manifest-path rust\Cargo.toml
 
 ### Versión Python 1.3 y Linux
 
-El código de la versión 1.3 basada en Python (con el soporte para Linux añadido por la comunidad en `run-linux.sh`) sigue en el repositorio y en el tag `1.3`. La versión 1.5 para Windows es el puerto nativo en Rust y no necesita esos archivos.
+El código de la versión 1.3 basada en Python (con el soporte para Linux añadido por la comunidad en `run-linux.sh`) sigue en el repositorio y en el tag `1.3`. La versión 1.5 para Windows es el port nativo en Rust y no necesita esos archivos.
 
 ## Créditos
 
