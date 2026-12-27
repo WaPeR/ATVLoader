@@ -7,10 +7,10 @@
 <p align="center"><strong>Sideload tvOS apps to your Apple TV from Windows.</strong><br>No Mac, no Xcode and no Python.</p>
 
 <p align="center">
-  <a href="https://github.com/WaPeR/ATVLoader/releases"><img src="https://img.shields.io/github/v/release/WaPeR/ATVLoader?color=7b5cff&amp;label=release" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2ee6a8" alt="License: GPL-3.0"></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/platform-Windows-0078d4" alt="Platform: Windows"></a>
-  <a href="#development"><img src="https://img.shields.io/badge/built%20with-Rust-dea584?logo=rust&amp;logoColor=white" alt="Built with Rust"></a>
+  <a href="https://github.com/WaPeR/ATVLoader/releases"><img src="https://img.shields.io/github/v/release/WaPeR/ATVLoader?style=flat-square&amp;color=7b5cff&amp;label=release" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2ee6a8?style=flat-square" alt="License: GPL-3.0"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/platform-Windows-0078d4?style=flat-square" alt="Platform: Windows"></a>
+  <a href="#development"><img src="https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Built with Rust"></a>
 </p>
 
 <p align="center"><a href="README.md">Español</a> · <strong>English</strong></p>
