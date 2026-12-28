@@ -101,7 +101,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Running as Administrator ✓", "Ejecutando como administrador ✓"),
     ("not admin", "sin admin"),
     ("NOT running as admin — tunnel step will fail! Restart as admin.", "NO se está ejecutando como administrador: ¡el túnel fallará! Reinicia como administrador."),
-    ("Pair every session: Scan → Pair → Tunnel → Install.", "Empareja en cada sesión: Escanear → Emparejar → Túnel → Instalar."),
+    ("Pair every session: Scan → Pair → Start Tunnel → Install App.", "Empareja en cada sesión: Escanear → Emparejar → Iniciar túnel → Instalar app."),
     ("IPA: {name} ({size:.1f} MB)", "IPA: {name} ({size:.1f} MB)"),
     ("  Bundle: {bundle}", "  Bundle: {bundle}"),
     ("Selected: {name} at {address}:{port}", "Seleccionado: {name} en {address}:{port}"),

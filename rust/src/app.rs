@@ -272,7 +272,7 @@ impl AtvApp {
             );
         }
         self.log(
-            tr("Pair every session: Scan → Pair → Tunnel → Install."),
+            tr("Pair every session: Scan → Pair → Start Tunnel → Install App."),
             Level::Info,
         );
     }
